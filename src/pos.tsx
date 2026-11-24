@@ -1,6 +1,8 @@
+import { ShopSwitcher, type ShopProfile } from '@/shop-switcher'
+import { RegisterAccess, ShopManagement, type DeviceRole } from '@/register-access'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { CircleCheck, CircleAlert, ArrowUp, ArrowDown, ArrowUpDown, Delete, Utensils, CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronLeft, ChevronRight, ConciergeBell, Download, Eye, EyeOff, TicketPercent, LogOut, Package, Boxes, Plus, Settings, ShoppingCart, SquarePen, Trash2, Minus, X } from 'lucide-react'
+import { Ellipsis, LayoutDashboard, CircleCheck, CircleAlert, ArrowUp, ArrowDown, ArrowUpDown, Delete, Utensils, CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronLeft, ChevronRight, ConciergeBell, Download, Eye, EyeOff, TicketPercent, LogOut, Package, Boxes, Plus, Settings, ShoppingCart, SquarePen, Trash2, Minus, X } from 'lucide-react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import * as Popover from '@radix-ui/react-popover'
 import cocoaImg from '@/assets/cocoa.png'
@@ -13,9 +15,10 @@ import { AnimatedSize } from '@/components/ui/animated-size'
 import { DiningTableIcon } from '@/table-icon'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -24,23 +27,40 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { StockPage, RecipeEditor, type StockItem, type RecipeLine } from '@/stock'
 import { TablesPage, type DiningTable, type TableGrid } from '@/tables'
 import { MenuImport } from '@/menu-import'
+import { StockAddonEditor } from '@/addon-editor'
+import { DashboardPage } from '@/dashboard'
+import type { CostSale, Expense } from '@/finance'
 import { CategorySelector } from '@/category-selector'
 import { applyLanguage, type Language } from '@/language'
 
-type Addon = { name: string; price: number }
+type Addon = { name: string; price: number; recipe?: RecipeLine[] }
 type Priority = 'high' | 'medium' | 'low'
 type Product = { id: number; name: string; category?: string; price: number; priority: Priority; addons: Addon[]; hidden: boolean; image?: string; recipe?: RecipeLine[] }
-type Sale = { id: number; date: string; total: number; discount?: number; payment: string; table?: { id: number; name: string; guests: number } | null; items: { id: number; name: string; price: number; quantity: number; addons?: Addon[] }[] }
+type Sale = CostSale & { editedAt?: string; voidedAt?: string; table?: { id: number; name: string; guests: number } | null }
 type CartItem = { id: number; quantity: number; addons: number[] }
-type PromotionEffect = { type: 'fixed' | 'percent'; value: number } | { type: 'free_addon'; addonName: string }
-type Promotion = { id: number; name: string; effects?: PromotionEffect[]; type?: 'fixed' | 'percent'; value?: number; categories?: string[] | null; productIds?: number[] | null; hidden?: boolean }
+type PromotionEffect = { type: 'fixed' | 'percent'; value: number } | { type: 'free_addon'; addonName: string } | { type: 'buy_two_get_one' }
+type Promotion = { usageLimit?: number | null; usedCount?: number; id: number; name: string; effects?: PromotionEffect[]; type?: 'fixed' | 'percent'; value?: number; categories?: string[] | null; productIds?: number[] | null; hidden?: boolean }
 type EffectForm = { type: PromotionEffect['type'] | 'none'; value: string; addonName: string }
 const emptyPromotionEffects = (): EffectForm[] => [{ type: 'fixed', value: '', addonName: '' }, { type: 'none', value: '', addonName: '' }]
-const effectToForm = (effect: PromotionEffect): EffectForm => effect.type === 'free_addon' ? { type: effect.type, value: '', addonName: effect.addonName } : { type: effect.type, value: effect.type === 'fixed' ? (effect.value / 100).toFixed(2) : String(effect.value), addonName: '' }
-const promotionTypeLabels: Record<EffectForm['type'], string> = { none: 'None', fixed: 'Baht off', percent: 'Percent off', free_addon: 'Free add-on' }
-type Tab = 'dashboard' | 'pos' | 'inventory' | 'reports' | 'settings' | 'tables' | 'stock'
+const effectToForm = (effect: PromotionEffect): EffectForm => effect.type === 'buy_two_get_one' ? { type: effect.type, value: '', addonName: '' } : effect.type === 'free_addon' ? { type: effect.type, value: '', addonName: effect.addonName } : { type: effect.type, value: effect.type === 'fixed' ? (effect.value / 100).toFixed(2) : String(effect.value), addonName: '' }
+const promotionTypeLabels: Record<EffectForm['type'], string> = { none: 'None', fixed: 'Baht off', percent: 'Percent off', free_addon: 'Free add-on', buy_two_get_one: 'Buy 2, get 1 free' }
+function centerStartupOnIPhone(screenElement: HTMLDivElement | null) {
+  // In an iOS home screen app, the web viewport can start below the native status bar.
+  if (!screenElement || !(navigator as Navigator & { standalone?: boolean }).standalone) return
+  const update = () => {
+    const topInset = window.matchMedia('(orientation: portrait)').matches
+      ? Math.max(0, window.screen.height - window.innerHeight)
+      : 0
+    screenElement.style.setProperty('--startup-top-inset', `${topInset}px`)
+  }
+  update()
+  window.addEventListener('resize', update)
+  return () => window.removeEventListener('resize', update)
+}
+
+type Tab = 'overview' | 'dashboard' | 'pos' | 'inventory' | 'reports' | 'settings' | 'tables' | 'stock'
 type Payment = 'cash' | 'promptpay' | `manual:${string}`
-type ProductForm = { name: string; category: string; price: string; priority: Priority; addons: { name: string; price: string }[]; image: string; imageName: string; recipe: RecipeLine[] }
+type ProductForm = { name: string; category: string; price: string; priority: Priority; addons: { name: string; price: string; recipe: RecipeLine[] }[]; image: string; imageName: string; recipe: RecipeLine[] }
 const emptyForm = (): ProductForm => ({ name: '', category: '', price: '', priority: 'medium', addons: [], image: '', imageName: '', recipe: [] })
 const cartKey = (item: CartItem) => `${item.id}:${item.addons.join(',')}`
 const baht = new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' })
@@ -58,7 +78,7 @@ function cashKeyValue(value: string, key: string) {
   return /^\d{1,9}(\.\d{0,2})?$/.test(next) ? next : value
 }
 const effectsOf = (promotion: Promotion): PromotionEffect[] => promotion.effects || (promotion.type && promotion.value !== undefined ? [{ type: promotion.type, value: promotion.value }] : [])
-const effectLabel = (effect: PromotionEffect) => effect.type === 'free_addon' ? `Free ${effect.addonName}` : effect.type === 'fixed' ? `${money(effect.value)} off` : `${effect.value}% off`
+const effectLabel = (effect: PromotionEffect) => effect.type === 'buy_two_get_one' ? 'Buy 2, get 1 free' : effect.type === 'free_addon' ? `Free ${effect.addonName}` : effect.type === 'fixed' ? `${money(effect.value)} off` : `${effect.value}% off`
 const dateKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 const shiftDate = (day: string, amount: number) => { const date = new Date(`${day}T12:00:00`); date.setDate(date.getDate() + amount); return dateKey(date) }
 const dayCount = (from: string, to: string) => Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1
@@ -80,23 +100,86 @@ function requestId() {
   const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
-async function api<T>(route: string, method = 'GET', payload?: unknown): Promise<T> {
-  const response = await fetch(`/api/${route}`, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: payload === undefined ? undefined : JSON.stringify(payload) })
-  const result = await response.json()
-  if (!response.ok) throw new Error(result.error || 'Request failed')
-  return result as T
+class ApiError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
+async function request<T>(route: string, method = 'GET', payload?: unknown, branch?: string, profile?: string): Promise<T> {
+  const response = await fetch(`/api/${route}`, { method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...(branch && { 'X-OPOS-Branch': branch }), ...(profile && { 'X-OPOS-Profile': profile }) }, body: payload === undefined ? undefined : JSON.stringify(payload) })
+  if (!response.ok) {
+    const result = await response.json().catch(() => null)
+    throw new ApiError(result?.error || 'Request failed', response.status)
+  }
+  return await response.json() as T
 }
 
 export function App() {
+  const registerMode = /^\/pos\/?$/.test(location.pathname)
+  const pairingCode = new URLSearchParams(location.hash.slice(1)).get('pair') || ''
+  const savedProfile = localStorage.getItem('opos-shop-profile') || sessionStorage.getItem('opos-shop-profile') || 'default'
+  const branchId = new URLSearchParams(location.search).get('branch') || localStorage.getItem(`opos-shop-branch:${savedProfile}`) || 'main'
+
+  const profileSelection = useRef(registerMode ? '' : savedProfile)
+  const [profiles, setProfiles] = useState<ShopProfile[]>([])
+  const [ownerProfileId, setOwnerProfileId] = useState<number>()
+
+  function rememberProfile(profile: string) {
+    profileSelection.current = profile
+    sessionStorage.setItem('opos-shop-profile', profile)
+    localStorage.setItem('opos-shop-profile', profile)
+  }
+
+  function selectProfile(id: number, openPos = false) {
+    rememberProfile(String(id))
+    const destination = new URL('/manage', location.origin)
+    const branch = localStorage.getItem(`opos-shop-branch:${id}`)
+    if (branch && branch !== 'main') destination.searchParams.set('branch', branch)
+    if (openPos) destination.searchParams.set('tab', 'pos')
+    destination.hash = location.hash
+    history.replaceState(null, '', destination)
+    location.reload()
+  }
+
+  async function refreshProfiles() {
+    setProfiles((await request<{ profiles: ShopProfile[] }>('profiles')).profiles)
+  }
+
+  async function api<T>(route: string, method?: string, payload?: unknown) {
+    try {
+      return await request<T>(registerMode ? `register/${route}` : route, method, payload, registerMode ? undefined : branchId, registerMode ? undefined : profileSelection.current)
+    } catch (cause) {
+      if (authenticated && route !== 'login' && cause instanceof ApiError && cause.status === 401) {
+        window.location.reload()
+      }
+      throw cause
+    }
+  }
+
   const [language, setLanguage] = useState<Language>(() => localStorage.getItem('opos-language') === 'th' ? 'th' : 'en')
   const [authenticated, setAuthenticated] = useState<boolean | null>(null)
-  const [accountId, setAccountId] = useState<number | null>(null)
+  const [startupFailed, setStartupFailed] = useState(false)
+  const [accountId, setAccountId] = useState<string | null>(null)
+  const [branchName, setBranchName] = useState('')
+  const [registerName, setRegisterName] = useState('')
+  const [deviceRole, setDeviceRole] = useState<DeviceRole>('cashier')
+  const [deviceBranchId, setDeviceBranchId] = useState('main')
+  const ownerAccess = !registerMode || deviceRole === 'owner'
+  const currentBranchId = registerMode ? deviceBranchId : branchId
+  const canEditCatalog = ownerAccess && currentBranchId === 'main'
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin')
   const [showStatusText, setShowStatusText] = useState(true)
   const [password, setPassword] = useState('')
   const [signupConfirm, setSignupConfirm] = useState('')
+  const [signupEmail, setSignupEmail] = useState('')
+  const [acceptedTerms, setAcceptedTerms] = useState(false)
   const [loginUsername, setLoginUsername] = useState('')
   const [settingsUsername, setSettingsUsername] = useState('')
+  const [settingsEmail, setSettingsEmail] = useState('')
+  const [editingEmail, setEditingEmail] = useState(false)
+  const [emailPassword, setEmailPassword] = useState('')
+  const emailBeforeEdit = useRef('')
   const [editingUsername, setEditingUsername] = useState(false)
   const usernameBeforeEdit = useRef('')
   const [promptpayId, setPromptpayId] = useState('')
@@ -113,7 +196,10 @@ export function App() {
   const [stock, setStock] = useState<StockItem[]>([])
   const [products, setProducts] = useState<Product[]>([])
   const [sales, setSales] = useState<Sale[]>([])
-  const [promotions, setPromotions] = useState<Promotion[]>([])
+  const [expenses, setExpenses] = useState<Expense[]>([])
+  const [savedPromotions, setPromotions] = useState<Promotion[]>([])
+  const [removedPromotionIds, setRemovedPromotionIds] = useState<Set<number>>(() => new Set())
+  const promotions = savedPromotions.filter(promotion => !removedPromotionIds.has(promotion.id))
   const [cart, setCart] = useState<CartItem[]>([])
   const [restaurantEnabled, setRestaurantEnabled] = useState(false)
   const [tableGrid, setTableGrid] = useState<TableGrid>({ columns: 4, rows: 4 })
@@ -121,8 +207,12 @@ export function App() {
   const [activeTableId, setActiveTableId] = useState<number | null>(null)
   const [activeTableVersion, setActiveTableVersion] = useState<number | null>(null)
   const [tab, setTab] = useState<Tab>(() => {
+    if (registerMode) return 'pos'
+    if (pairingCode) return 'settings'
+    if (new URLSearchParams(location.search).get('tab') === 'pos') return 'pos'
     const saved = localStorage.getItem('iaun-tab')
-    return saved === 'dashboard' || saved === 'inventory' || saved === 'stock' || saved === 'tables' || saved === 'reports' || saved === 'settings' ? saved : 'pos'
+    if (branchId !== 'main' && (saved === 'inventory' || saved === 'dashboard')) return 'settings'
+    return saved === 'overview' || saved === 'dashboard' || saved === 'inventory' || saved === 'stock' || saved === 'tables' || saved === 'reports' || saved === 'settings' ? saved : 'pos'
   })
   const [reportView, setReportView] = useState<'sales' | 'menu' | null>(() => { const saved = localStorage.getItem('iaun-report-view'); return saved === 'sales' || saved === 'menu' ? saved : null })
   const [search, setSearch] = useState('')
@@ -131,6 +221,7 @@ export function App() {
   const [reportSearch, setReportSearch] = useState('')
   const [paymentFilter, setPaymentFilter] = useState('all')
   const [paymentSort, setPaymentSort] = useState<'asc' | 'desc' | null>(null)
+  const [saleEdit, setSaleEdit] = useState<{ sale: Sale; payment: string; voidSale: boolean } | null>(null)
   const [expandedSaleId, setExpandedSaleId] = useState<number | null>(null)
   const [renderedSaleId, setRenderedSaleId] = useState<number | null>(null)
   const collapseSaleTimer = useRef<number | null>(null)
@@ -143,17 +234,25 @@ export function App() {
   const [calendarMonth, setCalendarMonth] = useState(() => `${dateKey(new Date()).slice(0, 7)}-01`)
   const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
   const [productDialog, setProductDialog] = useState(false)
-  const [selectingProduct, setSelectingProduct] = useState<Product | null>(null)
   const [productError, setProductError] = useState('')
+  const [selectingProduct, setSelectingProduct] = useState<Product | null>(null)
   const [selectedAddons, setSelectedAddons] = useState<number[]>([])
   const [editingId, setEditingId] = useState<number | null>(null)
   const [form, setForm] = useState<ProductForm>(emptyForm)
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [checkout, setCheckout] = useState(false)
+  const [mobileCartOpen, setMobileCartOpen] = useState(false)
+  const [checkoutDrag, setCheckoutDrag] = useState({ x: 0, y: 0, active: false })
+  const checkoutDragStart = useRef({ x: 0, y: 0, moved: false })
+
+  function finishCheckoutDrag() {
+    setCheckoutDrag({ x: 0, y: 0, active: false })
+  }
   const [payment, setPayment] = useState<Payment>('cash')
   const [received, setReceived] = useState('')
   const [selectedPromotionId, setSelectedPromotionId] = useState<number | null>(null)
   const [promotionName, setPromotionName] = useState('')
+  const [promotionUsageLimit, setPromotionUsageLimit] = useState('')
   const [promotionEffectsForm, setPromotionEffectsForm] = useState<EffectForm[]>(emptyPromotionEffects)
   const [promotionCategories, setPromotionCategories] = useState<string[] | null>(null)
   const [editingPromotionId, setEditingPromotionId] = useState<number | null>(null)
@@ -188,7 +287,7 @@ export function App() {
     return () => window.clearTimeout(timer)
   }, [notice])
 
-  useEffect(() => { localStorage.setItem('iaun-tab', tab) }, [tab])
+  useEffect(() => { if (!registerMode) localStorage.setItem('iaun-tab', tab) }, [registerMode, tab])
   useEffect(() => { localStorage.setItem('opos-language', language); return applyLanguage(language) }, [language])
   useEffect(() => { if (reportView) localStorage.setItem('iaun-report-view', reportView); else localStorage.removeItem('iaun-report-view') }, [reportView])
   useEffect(() => { const today = dateKey(new Date()); localStorage.setItem('opos-report-range-v2', JSON.stringify({ ...reportRange, preset: reportRange.from === today && reportRange.to === today ? 'today' : 'custom' })) }, [reportRange])
@@ -201,11 +300,22 @@ export function App() {
   }, [authenticated])
 
   async function refresh() {
-    const state = await api<{ accountId?: number; promptpayEnabled?: boolean; promptpayConfigured?: boolean; manualPayments?: string[]; restaurantEnabled?: boolean; tables?: DiningTable[]; tableGrid?: TableGrid; stock?: StockItem[]; products: Product[]; sales: Sale[]; promotions: Promotion[] }>('state')
-    const nextAccountId = state.accountId ?? 1
+    const state = await api<{ accountId?: number; branchId?: string; branchName?: string; registerName?: string; registerId?: string; registerRole?: DeviceRole; promptpayEnabled?: boolean; promptpayConfigured?: boolean; manualPayments?: string[]; restaurantEnabled?: boolean; tables?: DiningTable[]; tableGrid?: TableGrid; stock?: StockItem[]; expenses?: Expense[]; products: Product[]; sales: Sale[]; promotions: Promotion[] }>('state')
+    const ownerId = state.accountId ?? 1
+    if (!registerMode) {
+      rememberProfile(String(ownerId))
+      localStorage.setItem(`opos-shop-branch:${ownerId}`, state.branchId || branchId)
+    }
+    setOwnerProfileId(ownerId)
+    setDeviceRole(state.registerRole ?? 'cashier')
+    setDeviceBranchId(state.branchId ?? 'main')
+    const nextAccountId = registerMode ? `register:${state.registerId}` : state.branchId && state.branchId !== 'main' ? `${ownerId}:${state.branchId}` : String(ownerId)
+    setBranchName(state.branchName || '')
+    setRegisterName(state.registerName || '')
     setProducts(state.products)
     setStock(state.stock || [])
-    setSales(state.sales)
+    setExpenses(state.expenses || [])
+    setSales(state.sales || [])
     setPromotions(state.promotions)
     setRestaurantEnabled(!!state.restaurantEnabled)
     setTables(state.tables || [])
@@ -226,32 +336,137 @@ export function App() {
     setAccountId(nextAccountId)
     setAuthenticated(true)
   }
-  useEffect(() => { refresh().catch(() => setAuthenticated(false)) }, [])
+  async function checkStartupSession() {
+    setStartupFailed(false)
+    try {
+      await refresh().catch(async cause => {
+        if (!registerMode && cause instanceof ApiError && cause.status === 404 && branchId !== 'main') {
+          localStorage.removeItem(`opos-shop-branch:${profileSelection.current}`)
+          const destination = new URL(location.href)
+          destination.searchParams.delete('branch')
+          location.replace(destination)
+          return
+        }
+        if (!(cause instanceof ApiError) || cause.status !== 401) throw cause
+
+        if (registerMode && !new URLSearchParams(location.search).has('setup')) {
+          const { paired } = await api<{ paired: boolean }>('status')
+          if (!paired) {
+            const { profiles } = await request<{ profiles: ShopProfile[] }>('profiles')
+            const profile = profiles.find(profile => String(profile.id) === savedProfile) ?? profiles[0]
+            if (profile) {
+              selectProfile(profile.id, true)
+              return
+            }
+          }
+        }
+
+        setAuthenticated(false)
+      })
+    } catch {
+      setStartupFailed(true)
+    }
+  }
+
+  useEffect(() => { void checkStartupSession() }, [])
+  useEffect(() => {
+    if (!registerMode && authenticated !== null) void refreshProfiles().catch(() => {})
+  }, [authenticated])
+  useEffect(() => {
+    if (!authenticated) return
+    const intervalMs = 24 * 60 * 60 * 1000
+    let lastCheck = Date.now()
+    let checking = false
+
+    async function keepSessionAlive() {
+      if (checking || Date.now() - lastCheck < intervalMs) return
+      checking = true
+      try {
+        await api('session')
+        lastCheck = Date.now()
+      } catch {
+        // Retry on the next timer tick or when the tab reconnects.
+      } finally {
+        checking = false
+      }
+    }
+
+    const timer = window.setInterval(keepSessionAlive, intervalMs)
+    window.addEventListener('online', keepSessionAlive)
+    document.addEventListener('visibilitychange', keepSessionAlive)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('online', keepSessionAlive)
+      document.removeEventListener('visibilitychange', keepSessionAlive)
+    }
+  }, [authenticated])
   function error(message: unknown) { setNotice({ text: message instanceof Error ? message.message : String(message), error: true }) }
   async function login(event: FormEvent) {
     event.preventDefault()
     setBusy(true)
-    try { await api('login', 'POST', { username: loginUsername, password }); setPassword(''); setNotice(null); setTab('pos'); await refresh() }
+    try {
+      const { accountId } = await api<{ accountId: number }>('login', 'POST', { username: loginUsername, password })
+      if (branchId !== 'main') return selectProfile(accountId)
+      rememberProfile(String(accountId))
+      setPassword('')
+      setNotice(null)
+      setTab(location.pathname.startsWith('/manage') ? 'settings' : 'pos')
+      await refresh()
+    }
     catch (cause) { error(cause) }
     finally { setBusy(false) }
   }
   async function signup(event: FormEvent) {
     event.preventDefault()
+    if (!acceptedTerms) return error('Accept the OPOS terms of use to sign up')
     if (password !== signupConfirm) return error('Passwords do not match')
     setBusy(true)
-    try { await api('signup', 'POST', { username: loginUsername, password }); setPassword(''); setSignupConfirm(''); setNotice(null); setTab('pos'); await refresh() }
+    try {
+      const { accountId } = await api<{ accountId: number }>('signup', 'POST', { username: loginUsername, email: signupEmail, password, acceptedTerms })
+      if (branchId !== 'main') return selectProfile(accountId)
+      rememberProfile(String(accountId))
+      setPassword('')
+      setSignupConfirm('')
+      setAcceptedTerms(false)
+      setNotice(null)
+      setTab('settings')
+      await refresh()
+    }
     catch (cause) { error(cause) }
     finally { setBusy(false) }
   }
+  async function addShopProfile(username: string, password: string) {
+    const { accountId } = await api<{ accountId: number }>('login', 'POST', { username, password, addProfile: true })
+    selectProfile(accountId, true)
+  }
+
   async function logout() {
     try { await api('logout', 'POST'); if (accountId !== null) localStorage.removeItem(`iaun-cart:${accountId}`); window.location.reload() } catch (cause) { error(cause) }
   }
+  async function lockDevice() {
+    setBusy(true)
+    try {
+      await api('lock', 'POST')
+      window.location.reload()
+    } catch (cause) { error(cause) }
+    finally { setBusy(false) }
+  }
+
   useEffect(() => {
-    if (!authenticated || tab !== 'settings') return
-    setSettingsLoaded(false); setEditingUsername(false); setEditingPromptpay(false)
-    api<{ username: string; promptpayId?: string; promptpayEnabled?: boolean; manualPayments?: string[] }>('settings').then(result => { setSettingsUsername(result.username); setPromptpayId(result.promptpayId || ''); setPromptpayEnabled(!!result.promptpayEnabled); setManualPayments(result.manualPayments || ['Scan', 'EDC']); setManualPaymentDraft(result.manualPayments || ['Scan', 'EDC']); setSettingsLoaded(true) }).catch(error)
-  }, [authenticated, tab])
-  function selectTab(next: Tab) { setTab(next); setNotice(null); if (next === 'reports') setReportView(null); if (next !== 'pos' && next !== 'settings') refresh().catch(error) }
+    if (registerMode || !authenticated || tab !== 'settings') return
+    setSettingsLoaded(false); setEditingUsername(false); setEditingPromptpay(false); setEditingEmail(false); setEmailPassword('')
+    api<{ username: string; email?: string; promptpayId?: string; promptpayEnabled?: boolean; manualPayments?: string[] }>('settings').then(result => { setSettingsUsername(result.username); setSettingsEmail(result.email || ''); setPromptpayId(result.promptpayId || ''); setPromptpayEnabled(!!result.promptpayEnabled); setManualPayments(result.manualPayments || ['Scan', 'EDC']); setManualPaymentDraft(result.manualPayments || ['Scan', 'EDC']); setSettingsLoaded(true) }).catch(error)
+  }, [registerMode, authenticated, tab])
+  function selectTab(next: Tab) {
+    const destination = new URL(location.href)
+    destination.searchParams.delete('tab')
+    history.replaceState(null, '', destination)
+    setMobileCartOpen(false)
+    setTab(next)
+    setNotice(null)
+    if (next === 'reports') setReportView(null)
+    if (next !== 'pos' && next !== 'settings') refresh().catch(error)
+  }
   async function toggleRestaurant(enabled: boolean) {
     setBusy(true)
     try { await api('restaurant', 'PUT', { enabled }); await refresh() }
@@ -267,6 +482,23 @@ export function App() {
       setSettingsUsername(result.username)
       setEditingUsername(false)
       setNotice({ text: 'Username updated', error: false })
+    } catch (cause) { error(cause) }
+    finally { setBusy(false) }
+  }
+  async function saveEmail(event: FormEvent) {
+    event.preventDefault()
+    if (!editingEmail) {
+      emailBeforeEdit.current = settingsEmail
+      setEditingEmail(true)
+      return
+    }
+    setBusy(true)
+    try {
+      const result = await api<{ email: string }>('settings', 'PUT', { email: settingsEmail, currentPassword: emailPassword })
+      setSettingsEmail(result.email)
+      setEditingEmail(false)
+      setEmailPassword('')
+      setNotice({ text: 'Email updated', error: false })
     } catch (cause) { error(cause) }
     finally { setBusy(false) }
   }
@@ -382,8 +614,10 @@ export function App() {
     finally { setBusy(false) }
   }
   const subtotal = cart.reduce((sum, item) => sum + lineTotal(item), 0)
+  const addonStock = stock.filter(item => item.category?.trim().toLowerCase() === 'add-on')
   const availableAddonNames = Array.from(new Set(products.filter(product => !product.hidden && (!promotionCategories || promotionCategories.includes(product.category || ''))).flatMap(product => product.addons.map(addon => addon.name))))
   const promotionDiscount = (promotion: Promotion) => {
+    if (promotion.usageLimit != null && (promotion.usedCount || 0) >= promotion.usageLimit) return 0
     const eligibleItems = cart.filter(item => promotion.categories != null ? promotion.categories.includes(products.find(product => product.id === item.id)?.category || '') : !promotion.productIds || promotion.productIds.includes(item.id))
     const eligible = eligibleItems.reduce((sum, item) => sum + lineTotal(item), 0)
     const effects = effectsOf(promotion)
@@ -392,6 +626,13 @@ export function App() {
     let remaining = Math.max(0, eligible - discount)
     for (const effect of effects) {
       if (effect.type === 'free_addon') continue
+      if (effect.type === 'buy_two_get_one') {
+        if (eligibleItems.reduce((sum, item) => sum + item.quantity, 0) < 3) return 0
+        const amount = Math.min(remaining, ...eligibleItems.map(item => products.find(product => product.id === item.id)?.price || 0))
+        discount += amount
+        remaining -= amount
+        continue
+      }
       const amount = Math.min(remaining, effect.type === 'percent' ? Math.round(remaining * effect.value / 100) : effect.value)
       discount += amount
       remaining -= amount
@@ -432,9 +673,11 @@ export function App() {
   const priorFrom = validReportRange ? shiftDate(reportFrom, -reportDays) : ''
   const priorTo = validReportRange ? shiftDate(reportFrom, -1) : ''
   const matchesReport = (sale: Sale) => (paymentFilter === 'all' || sale.payment === paymentFilter) && (`${sale.id} ${sale.items.map(item => `${item.name} ${(item.addons || []).map(addon => addon.name).join(' ')}`).join(' ')}`).toLowerCase().includes(reportSearch.trim().toLowerCase())
-  const filteredSales = validReportRange ? sales.filter(sale => { const day = dateKey(new Date(sale.date)); return day >= reportFrom && day <= reportTo && matchesReport(sale) }) : []
-  const sortedSales = paymentSort ? [...filteredSales].sort((a, b) => paymentLabel(a.payment).localeCompare(paymentLabel(b.payment)) * (paymentSort === 'asc' ? 1 : -1)) : filteredSales
-  const priorSales = validReportRange ? sales.filter(sale => { const day = dateKey(new Date(sale.date)); return day >= priorFrom && day <= priorTo && matchesReport(sale) }) : []
+  const activeSales = sales.filter(sale => !sale.voidedAt)
+  const matchingSales = validReportRange ? sales.filter(sale => { const day = dateKey(new Date(sale.date)); return day >= reportFrom && day <= reportTo && matchesReport(sale) }) : []
+  const filteredSales = matchingSales.filter(sale => !sale.voidedAt)
+  const sortedSales = paymentSort ? [...matchingSales].sort((a, b) => paymentLabel(a.payment).localeCompare(paymentLabel(b.payment)) * (paymentSort === 'asc' ? 1 : -1)) : matchingSales
+  const priorSales = validReportRange ? activeSales.filter(sale => { const day = dateKey(new Date(sale.date)); return day >= priorFrom && day <= priorTo && matchesReport(sale) }) : []
   const saleSum = filteredSales.reduce((sum, sale) => sum + sale.total, 0)
   const priorSum = priorSales.reduce((sum, sale) => sum + sale.total, 0)
   const discountSum = filteredSales.reduce((sum, sale) => sum + (sale.discount || 0), 0)
@@ -445,7 +688,7 @@ export function App() {
   const dailySales = Array.from({ length: reportDays }, (_, index) => { const day = shiftDate(reportFrom, index); const bills = filteredSales.filter(sale => dateKey(new Date(sale.date)) === day); return { day, total: bills.reduce((sum, sale) => sum + sale.total, 0), bills: bills.length } })
   const chartSales = reportDays === 1 ? Array.from({ length: 24 }, (_, hour) => { const bills = filteredSales.filter(sale => new Date(sale.date).getHours() === hour); return { day: `${String(hour).padStart(2, '0')}:00`, total: bills.reduce((sum, sale) => sum + sale.total, 0), bills: bills.length } }) : dailySales
   const changePercent = priorSum ? ((saleSum - priorSum) / priorSum) * 100 : null
-  const menuRows = Array.from(sales.filter(sale => { const day = dateKey(new Date(sale.date)); return validReportRange && day >= reportFrom && day <= reportTo }).flatMap(sale => sale.items).reduce((rows, item) => { const row = rows.get(item.id) || { id: item.id, name: item.name, quantity: 0, gross: 0 }; row.quantity += item.quantity; row.gross += item.price * item.quantity; rows.set(item.id, row); return rows }, new Map<number, { id: number; name: string; quantity: number; gross: number }>()).values()).sort((a, b) => b.quantity - a.quantity || b.gross - a.gross)
+  const menuRows = Array.from(activeSales.filter(sale => { const day = dateKey(new Date(sale.date)); return validReportRange && day >= reportFrom && day <= reportTo }).flatMap(sale => sale.items).reduce((rows, item) => { const row = rows.get(item.id) || { id: item.id, name: item.name, quantity: 0, gross: 0 }; row.quantity += item.quantity; row.gross += item.price * item.quantity; rows.set(item.id, row); return rows }, new Map<number, { id: number; name: string; quantity: number; gross: number }>()).values()).sort((a, b) => b.quantity - a.quantity || b.gross - a.gross)
   const today = dateKey(new Date())
   const monthDate = new Date(`${calendarMonth}T12:00:00`)
   const monthLength = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate()
@@ -456,15 +699,15 @@ export function App() {
   function setReportPreset(days: number) { setDraftTo(today); setDraftFrom(shiftDate(today, 1 - days)); setDateAnchor(null) }
   function exportReport() {
     const escape = (value: string | number) => { const text = String(value); const safe = /^[=+\-@]/.test(text) ? `'${text}` : text; return `"${safe.replaceAll('"', '""')}"` }
-    const rows = [['Date', 'Sale', 'Items', 'Subtotal (THB)', 'Discount (THB)', 'Total (THB)', 'Payment'], ...sortedSales.map(sale => [sale.date, sale.id, sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join('; '), ((sale.total + (sale.discount || 0)) / 100).toFixed(2), ((sale.discount || 0) / 100).toFixed(2), (sale.total / 100).toFixed(2), paymentLabel(sale.payment)])]
+    const rows = [['Date', 'Sale', 'Items', 'Subtotal (THB)', 'Discount (THB)', 'Total (THB)', 'Payment', 'Status'], ...sortedSales.filter(sale => !sale.voidedAt).map(sale => [sale.date, sale.id, sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join('; '), ((sale.total + (sale.discount || 0)) / 100).toFixed(2), ((sale.discount || 0) / 100).toFixed(2), (sale.total / 100).toFixed(2), paymentLabel(sale.payment), sale.editedAt ? 'Edited' : ''])]
     const blob = new Blob(['\uFEFF', rows.map(row => row.map(escape).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })
     const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `opos-sales-${reportFrom}-to-${reportTo}.csv`; link.click(); URL.revokeObjectURL(link.href)
   }
   function openProduct(product?: Product) {
+    setProductError('')
     setEditingId(product?.id ?? null)
     const initialImage = product ? (product.image ?? productImages[product.name.trim().toLowerCase()] ?? '') : ''
-    setProductError('')
-    setForm(product ? { name: product.name, category: product.category || '', price: (product.price / 100).toFixed(2), priority: product.priority, addons: product.addons.map(addon => ({ name: addon.name, price: (addon.price / 100).toFixed(2) })), image: initialImage, imageName: '', recipe: product.recipe || [] } : emptyForm())
+    setForm(product ? { name: product.name, category: product.category || '', price: (product.price / 100).toFixed(2), priority: product.priority, addons: product.addons.map(addon => ({ name: addon.name, price: (addon.price / 100).toFixed(2), recipe: addon.recipe || [] })), image: initialImage, imageName: '', recipe: product.recipe || [] } : emptyForm())
     setProductDialog(true)
   }
   function selectImage(file?: File) {
@@ -491,11 +734,12 @@ export function App() {
     event.preventDefault()
     setProductError('')
     if (!form.name.trim() || !/^\d+(\.\d{1,2})?$/.test(form.price)) return setProductError('Enter a product name and valid price')
+    if (form.addons.some(addon => addon.recipe.some(line => !addonStock.some(item => item.id === line.stockId)))) return setProductError('Choose stock items from the Add-on category for add-ons')
     if (form.addons.some(addon => !addon.name.trim() || !/^\d+(\.\d{1,2})?$/.test(addon.price))) return setProductError('Enter a name and valid price for each add-on')
     setBusy(true)
     try {
       const categoryName = form.category.trim()
-      const payload = { name: form.name.trim(), category: menuCategories.find(category => category.toLowerCase() === categoryName.toLowerCase()) || categoryName, price: toCents(form.price), priority: form.priority, addons: form.addons.map(addon => ({ name: addon.name.trim(), price: toCents(addon.price) })), image: form.image, recipe: form.recipe }
+      const payload = { name: form.name.trim(), category: menuCategories.find(category => category.toLowerCase() === categoryName.toLowerCase()) || categoryName, price: toCents(form.price), priority: form.priority, addons: form.addons.map(addon => ({ name: addon.name.trim(), price: toCents(addon.price), recipe: addon.recipe })), image: form.image, recipe: form.recipe }
       await api(editingId ? `products/${editingId}` : 'products', editingId ? 'PUT' : 'POST', payload)
       setProductDialog(false)
       await refresh()
@@ -511,6 +755,7 @@ export function App() {
   function resetPromotionForm() {
     setEditingPromotionId(null)
     setPromotionName('')
+    setPromotionUsageLimit('')
     setPromotionEffectsForm(emptyPromotionEffects())
     setPromotionCategories(null)
   }
@@ -518,6 +763,7 @@ export function App() {
     const effects = effectsOf(promotion).map(effectToForm)
     setEditingPromotionId(promotion.id)
     setPromotionName(promotion.name)
+    setPromotionUsageLimit(promotion.usageLimit == null ? '' : String(promotion.usageLimit))
     setPromotionEffectsForm([effects[0] || emptyPromotionEffects()[0], effects[1] || emptyPromotionEffects()[1]])
     setPromotionCategories(promotion.categories ?? (promotion.productIds ? Array.from(new Set(products.filter(product => promotion.productIds!.includes(product.id)).map(product => product.category || ''))) : null))
     document.getElementById('promotion-name')?.focus()
@@ -525,10 +771,14 @@ export function App() {
   async function savePromotion(event: FormEvent) {
     event.preventDefault()
     if (!promotionName.trim()) return error('Enter a promotion name')
+    const usageLimit = promotionUsageLimit.trim() === '' ? null : Number(promotionUsageLimit)
+    if (usageLimit !== null && (!Number.isSafeInteger(usageLimit) || usageLimit < 1 || usageLimit > 1000000)) return error('Enter a total use limit from 1 to 1,000,000')
     const effects: PromotionEffect[] = []
     for (const effect of promotionEffectsForm) {
       if (effect.type === 'none') continue
-      if (effect.type === 'free_addon') {
+      if (effect.type === 'buy_two_get_one') {
+        effects.push({ type: 'buy_two_get_one' })
+      } else if (effect.type === 'free_addon') {
         if (!availableAddonNames.includes(effect.addonName)) return error('Choose an available add-on')
         effects.push({ type: 'free_addon', addonName: effect.addonName })
       } else {
@@ -539,7 +789,7 @@ export function App() {
     if (promotionCategories !== null && !promotionCategories.length) return error('Select at least one category for this promotion')
     setBusy(true)
     try {
-      await api(editingPromotionId === null ? 'promotions' : `promotions/${editingPromotionId}`, editingPromotionId === null ? 'POST' : 'PUT', { name: promotionName.trim(), effects, categories: promotionCategories })
+      await api(editingPromotionId === null ? 'promotions' : `promotions/${editingPromotionId}`, editingPromotionId === null ? 'POST' : 'PUT', { name: promotionName.trim(), effects, categories: promotionCategories, usageLimit })
       resetPromotionForm()
       await refresh()
       setNotice({ text: editingPromotionId === null ? 'Promotion added' : 'Promotion updated', error: false })
@@ -547,14 +797,42 @@ export function App() {
     finally { setBusy(false) }
   }
   async function deletePromotion() {
-    if (deletingPromotionId === null) return
-    try { await api(`promotions/${deletingPromotionId}`, 'DELETE'); if (editingPromotionId === deletingPromotionId) resetPromotionForm(); setDeletingPromotionId(null); await refresh(); setNotice({ text: 'Promotion removed', error: false }) }
-    catch (cause) { error(cause) }
+    if (deletingPromotionId === null || removedPromotionIds.has(deletingPromotionId)) return
+    const id = deletingPromotionId
+    setRemovedPromotionIds(current => new Set(current).add(id))
+    setDeletingPromotionId(null)
+    if (editingPromotionId === id) resetPromotionForm()
+
+    try {
+      await api(`promotions/${id}`, 'DELETE')
+      setNotice({ text: 'Promotion removed', error: false })
+    } catch (cause) {
+      setRemovedPromotionIds(current => {
+        const next = new Set(current)
+        next.delete(id)
+        return next
+      })
+      error(cause)
+    }
   }
   async function togglePromotion(promotion: Promotion) {
     try { await api(`promotions/${promotion.id}`, 'PATCH', { hidden: !promotion.hidden }); await refresh(); setNotice({ text: promotion.hidden ? 'Promotion shown' : 'Promotion hidden', error: false }) }
     catch (cause) { error(cause) }
   }
+  async function saveSaleEdit(event: FormEvent) {
+    event.preventDefault()
+    if (!saleEdit || busy) return
+    const { sale, payment, voidSale } = saleEdit
+    setBusy(true)
+    try {
+      await api(`sales/${sale.id}`, 'PATCH', { editedAt: sale.editedAt ?? null, action: voidSale ? 'void' : 'payment', payment })
+      setSaleEdit(null)
+      await refresh()
+      setNotice({ text: voidSale ? 'Sale voided' : 'Sale updated', error: false })
+    } catch (message) { error(message) }
+    finally { setBusy(false) }
+  }
+
   async function completeSale() {
     if (selectedPromotionId !== null && !selectedPromotion) return error('Promotion unavailable. Refresh and try again.')
     const cash = toCents(received)
@@ -575,67 +853,158 @@ export function App() {
     finally { setBusy(false) }
   }
 
+  const reportDatePicker = (
+    <Popover.Root open={datePickerOpen} onOpenChange={open => { setDatePickerOpen(open); if (open) { setDraftFrom(reportFrom); setDraftTo(reportTo); setDateAnchor(null); setCalendarMonth(`${reportTo.slice(0, 7)}-01`) } }}>
+                    <Popover.Trigger asChild><Button variant="outline" className="h-[calc(var(--radius-card)*2)] w-full justify-start gap-3 rounded-full border-0 bg-background text-foreground shadow-sm sm:w-auto"><CalendarDays className="text-primary-ink" />{new Date(`${reportFrom}T12:00:00`).toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}{reportFrom !== reportTo && ` – ${new Date(`${reportTo}T12:00:00`).toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`}</Button></Popover.Trigger>
+                    <Popover.Portal><Popover.Content align="end" sideOffset={8} className="z-50 w-[min(330pt,calc(100vw-24pt))] rounded-card bg-background p-inset shadow-xl outline-none">
+                      <div className="mb-4 grid grid-cols-4 gap-2">{[['Today', 1], ['Yesterday', -1], ['7 days', 7], ['14 days', 14]].map(([label, days]) => <Button key={label} variant="outline" size="sm" className="min-w-0 px-1 text-xs" onClick={() => { if (days === -1) { const yesterday = shiftDate(today, -1); setDraftFrom(yesterday); setDraftTo(yesterday); setDateAnchor(null) } else setReportPreset(Number(days)) }}>{label}</Button>)}</div>
+                      <div className="mb-3 flex items-center justify-between"><Button variant="ghost" size="icon-sm" aria-label="Previous month" onClick={() => setCalendarMonth(dateKey(new Date(monthDate.getFullYear(), monthDate.getMonth() - 1, 1)))}><ChevronLeft /></Button><strong className="text-sm">{monthDate.toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { month: 'long', year: 'numeric' })}</strong><Button variant="ghost" size="icon-sm" aria-label="Next month" onClick={() => setCalendarMonth(dateKey(new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 1)))}><ChevronRight /></Button></div>
+                      <div className="grid grid-cols-7 text-center text-xs text-muted-foreground">{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => <span key={day} className="py-1">{day}</span>)}</div>
+                      <div className="grid grid-cols-7 gap-y-1">{Array.from({ length: monthDate.getDay() + monthLength }, (_, index) => { const number = index - monthDate.getDay() + 1; if (number < 1) return <span key={index} />; const day = `${calendarMonth.slice(0, 7)}-${String(number).padStart(2, '0')}`; const start = day === draftFrom; const end = day === draftTo; const middle = day > draftFrom && day < draftTo; return <button key={day} type="button" disabled={day > today} aria-label={new Date(`${day}T12:00:00`).toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} aria-pressed={day >= draftFrom && day <= draftTo} onClick={() => selectReportDay(day)} className={`relative flex h-8 items-center justify-center text-sm transition-colors disabled:text-muted-foreground/40 ${middle ? 'bg-primary/10 text-primary-ink' : 'hover:bg-muted'} ${start && !end ? 'before:absolute before:inset-y-0 before:right-0 before:w-1/2 before:bg-primary/10' : ''} ${end && !start ? 'before:absolute before:inset-y-0 before:left-0 before:w-1/2 before:bg-primary/10' : ''}`}><span className={`relative z-10 flex size-8 items-center justify-center rounded-full ${start || end ? 'bg-primary text-primary-foreground' : ''}`}>{number}</span></button> })}</div>
+                      <div className="mt-4 flex justify-end gap-2"><Button variant="outline" size="sm" onClick={() => setDatePickerOpen(false)}>Cancel</Button><Button size="sm" disabled={dayCount(draftFrom, draftTo) > 366} onClick={() => { setReportRange({ from: draftFrom, to: draftTo }); setDatePickerOpen(false) }}>Select</Button></div>
+                    </Popover.Content></Popover.Portal>
+                  </Popover.Root>
+  )
+
   const notification = notice && createPortal(
-    <div role={notice.error ? 'alert' : 'status'} className="fixed top-[max(16px,env(safe-area-inset-top))] right-4 left-4 z-[100] flex items-start gap-3 rounded-2xl border border-border bg-background p-4 shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 sm:left-auto sm:w-[360px]">
+    <div role={notice.error ? 'alert' : 'status'} className="fixed top-[max(16px,env(safe-area-inset-top))] right-4 left-4 z-[100] flex items-start gap-3 rounded-2xl bg-background p-4 shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 sm:left-auto sm:w-[360px]">
       {notice.error ? <CircleAlert className="mt-0.5 size-5 shrink-0 text-destructive" /> : <CircleCheck className="mt-0.5 size-5 shrink-0 text-emerald-600" />}
       <p className="min-w-0 flex-1 self-center text-sm leading-5 break-words text-foreground">{notice.text}</p>
       <Button variant="ghost" size="icon-sm" className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground" aria-label="Dismiss message" onClick={() => setNotice(null)}><X className="size-4" /></Button>
     </div>, document.body,
   )
 
-  if (authenticated === null) return <div className="grid min-h-svh place-items-center text-sm text-muted-foreground">Loading OPOS…</div>
+  if (authenticated === null) return (
+    <div ref={centerStartupOnIPhone} className="opos-startup-screen fixed inset-x-0 top-0 grid h-dvh place-items-center overflow-hidden bg-background p-inset pb-[calc(12pt+var(--startup-top-inset,0px))] text-center text-sm text-muted-foreground">
+      {startupFailed ? (
+        <div className="space-y-3">
+          <p role="alert">Couldn’t connect to OPOS.</p>
+          <Button type="button" onClick={checkStartupSession}>Retry</Button>
+        </div>
+      ) : <div role="status">
+        <span className="sr-only">Loading OPOS…</span>
+        <div aria-hidden="true" className="relative size-28 overflow-hidden bg-primary/20 mask-[url(/assets/opos-sidebar.png)] mask-contain mask-center mask-no-repeat">
+          <div className="opos-loading-wave absolute inset-x-[-35%] top-0 bottom-[-20%] bg-primary" />
+        </div>
+      </div>}
+    </div>
+  )
+  if (!authenticated && registerMode) return <RegisterAccess request={api} onUnlock={refresh} />
   if (!authenticated) return (
-    <div className="grid min-h-svh place-items-center p-5">
-      <Card className="w-full max-w-sm border-0 bg-background shadow-none">
+    <div className="grid min-h-svh place-items-center bg-muted p-5">
+      <Card className="w-full max-w-sm border-0 bg-background shadow-sm">
         <CardHeader className="items-center text-center">
-          <p className="mb-4 text-2xl font-extrabold tracking-[-.04em] text-primary">OPOS</p>
+          <span role="img" aria-label="OPOS" className="mx-auto mb-3 size-16 bg-primary mask-[url(/assets/opos-sidebar.png)] mask-contain mask-center mask-no-repeat" />
           <CardTitle className="text-2xl tracking-tight">{authMode === 'signin' ? 'Welcome back' : 'Create an account'}</CardTitle>
-          <CardDescription>{authMode === 'signin' ? 'Sign in to open your register.' : 'Start your own register.'}</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={authMode === 'signin' ? login : signup} className="space-y-4">
-            <div className="space-y-2"><Label htmlFor="username">Username</Label><Input id="username" autoComplete="username" value={loginUsername} onChange={event => setLoginUsername(event.target.value)} minLength={3} maxLength={50} pattern="[A-Za-z0-9._-]+" required /></div>
+            <div className="space-y-2"><Label htmlFor="username">{authMode === 'signin' ? 'Email or username' : 'Username'}</Label><Input id="username" autoComplete="username" autoCapitalize="none" spellCheck={false} value={loginUsername} onChange={event => setLoginUsername(event.target.value)} minLength={authMode === 'signup' ? 3 : undefined} maxLength={authMode === 'signup' ? 50 : 254} pattern={authMode === 'signup' ? '[A-Za-z0-9._-]+' : undefined} required /></div>
+            {authMode === 'signup' && <div className="space-y-2"><Label htmlFor="signup-email">Email</Label><Input id="signup-email" type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254} value={signupEmail} onChange={event => setSignupEmail(event.target.value)} required /></div>}
             <div className="space-y-2"><Label htmlFor="password">Password</Label><Input id="password" type="password" autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'} value={password} onChange={event => setPassword(event.target.value)} minLength={authMode === 'signup' ? 12 : undefined} required /></div>
             {authMode === 'signup' && <div className="space-y-2"><Label htmlFor="signup-confirm">Confirm password</Label><Input id="signup-confirm" type="password" autoComplete="new-password" value={signupConfirm} onChange={event => setSignupConfirm(event.target.value)} minLength={12} required /></div>}
+            {authMode === 'signup' && <div className="flex items-start gap-2 text-sm leading-5">
+              <input id="accept-terms" type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={acceptedTerms} onChange={event => setAcceptedTerms(event.target.checked)} aria-label="I agree to the Terms and conditions" required />
+              <div>
+                <label htmlFor="accept-terms" className="cursor-pointer">I agree to the</label>{' '}
+                <Dialog>
+                  <DialogTrigger asChild><button type="button" className="inline text-left font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary-ink">Terms and conditions</button></DialogTrigger>
+                  <DialogContent className="max-w-[min(22rem,calc(100%-24pt))] sm:max-w-[22rem]">
+                    <DialogHeader className="text-left">
+                      <DialogTitle className="pr-9 text-base leading-7">Terms and conditions</DialogTitle>
+                      <DialogDescription>Use OPOS only for registers you’re authorized to manage. Keep your sign-in details private. OPOS uses a session cookie to keep you signed in.</DialogDescription>
+                    </DialogHeader>
+                  </DialogContent>
+                </Dialog>
+              </div>
+            </div>}
             {notification}
-            <Button className="w-full" disabled={busy}>{authMode === 'signin' ? 'Sign in' : 'Sign up'}</Button>
-            <p className="text-center text-sm text-muted-foreground">{authMode === 'signin' ? "Don't have an account?" : 'Have an account?'} <button type="button" className="font-medium text-primary hover:underline" onClick={() => { setAuthMode(authMode === 'signin' ? 'signup' : 'signin'); setPassword(''); setSignupConfirm(''); setNotice(null) }}>{authMode === 'signin' ? 'Sign up' : 'Sign in'}</button></p>
+            <Button className="w-full" disabled={busy || (authMode === 'signup' && !acceptedTerms)}>{authMode === 'signin' ? 'Sign in' : 'Sign up'}</Button>
+            <p className="text-center text-sm text-muted-foreground">{authMode === 'signin' ? "Don't have an account?" : 'Have an account?'} <button type="button" className="font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary-ink" onClick={() => { setAuthMode(authMode === 'signin' ? 'signup' : 'signin'); setPassword(''); setSignupConfirm(''); setAcceptedTerms(false); setNotice(null) }}>{authMode === 'signin' ? 'Sign up' : 'Sign in'}</button></p>
           </form>
+          {authMode === 'signin' && <div className="mt-3 text-center">
+            <a href="/pos?setup" className="inline-block text-sm font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary-ink">Set up POS</a>
+          </div>}
+          {profiles.length > 0 && <div className="mt-inset grid gap-2 border-t border-border pt-inset">
+            {profiles.map(profile => <Button key={profile.id} type="button" variant="outline" onClick={() => selectProfile(profile.id)}><span>Continue as</span><span className="truncate" translate="no">{profile.name || profile.username}</span></Button>)}
+          </div>}
         </CardContent>
       </Card>
     </div>
   )
 
+  const navigationItems = ([{ key: 'pos', label: 'POS', icon: ShoppingCart }, ...(restaurantEnabled ? [{ key: 'tables' as const, label: 'Tables', icon: DiningTableIcon }] : []), { key: 'reports', label: 'Reports', icon: ChartNoAxesColumn }, { key: 'inventory', label: 'Menu', icon: Utensils }, { key: 'stock', label: 'Stock', icon: Boxes }, { key: 'dashboard', label: 'Promotions', icon: TicketPercent }, { key: 'overview', label: 'Dashboard', icon: LayoutDashboard }] as const).filter(({ key }) => {
+              if (key === 'inventory' || key === 'dashboard') return canEditCatalog
+              if (key === 'reports' || key === 'stock') return ownerAccess || deviceRole === 'manager'
+              if (key === 'overview') return ownerAccess
+              return true
+            })
+
+  const mobileNavigationItems = navigationItems.filter(item => ['pos', 'tables', 'reports', 'inventory'].includes(item.key))
+  const mobileNavigationIndex = mobileNavigationItems.findIndex(item => item.key === tab)
+  const mobileActiveIndex = mobileNavigationIndex < 0 ? mobileNavigationItems.length : mobileNavigationIndex
+
   return (
     <SidebarProvider defaultOpen={false} className="min-h-dvh" style={{ '--sidebar-width': '156pt', '--sidebar-width-icon': '48pt' } as React.CSSProperties}>
-      <header className="pointer-events-auto fixed inset-x-0 top-0 z-60 flex h-16 items-center bg-primary pl-2 pr-inset text-primary-foreground md:hidden">
-        <SidebarTrigger className="size-10 shrink-0 rounded-lg text-white hover:bg-white/15 hover:text-white [&_svg]:!size-6" />
-        <span className="ml-2 text-xl font-extrabold tracking-[-.04em] text-white">OPOS</span>
-        <span className="ml-auto flex items-center gap-2 text-xs font-medium text-white/80" role="status" aria-label="Register ready">{showStatusText && <span aria-hidden="true">Register ready</span>}<span aria-hidden="true" className="size-2 rounded-full bg-emerald-400" /></span>
+      <header className="pointer-events-auto fixed inset-x-0 top-0 z-60 flex h-16 items-center border-b border-border bg-sidebar pl-2 pr-inset text-sidebar-foreground md:hidden">
+        <SidebarTrigger className="size-10 shrink-0 rounded-lg text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&_svg]:!size-6" />
+        <span className="ml-2 text-xl font-extrabold tracking-[-.04em] text-sidebar-foreground">OPOS</span>
+        <span className="ml-auto flex items-center gap-2 text-xs font-medium text-muted-foreground" role="status" aria-label="Register ready">{showStatusText && <span aria-hidden="true">Register ready</span>}<span aria-hidden="true" className="size-2 rounded-full bg-emerald-400" /></span>
       </header>
       <Sidebar className="!top-16 !bottom-0 !h-auto border-sidebar-border bg-sidebar text-sidebar-foreground md:!top-0">
-        <SidebarContent className="pt-4">
-          <div className="hidden items-center gap-2 px-3 transition-[gap] duration-200 ease-in-out group-data-[collapsible=icon]:gap-0 md:flex"><SidebarTrigger className="size-10 shrink-0 rounded-lg p-0 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&_svg]:!size-6" /><span className="max-w-[96pt] overflow-hidden text-xl font-extrabold tracking-[-.04em] whitespace-nowrap text-sidebar-foreground transition-[max-width,opacity] duration-200 ease-in-out group-data-[collapsible=icon]:max-w-0 group-data-[collapsible=icon]:opacity-0">OPOS</span></div>
+        <SidebarContent className="pt-4 md:pt-3">
+          <div className="hidden h-10 shrink-0 items-center gap-2 overflow-hidden pl-3 md:flex">
+            <span role="img" aria-label="OPOS" className="size-10 flex-none bg-primary mask-[url(/assets/opos-sidebar.png)] mask-contain mask-center mask-no-repeat" />
+            <span aria-hidden="true" className="min-w-0 max-w-[96pt] overflow-hidden text-xl font-extrabold tracking-[-.04em] whitespace-nowrap text-sidebar-foreground transition-[max-width,opacity] duration-200 ease-in-out group-data-[collapsible=icon]:max-w-0 group-data-[collapsible=icon]:opacity-0">OPOS</span>
+          </div>
           <SidebarMenu className="gap-2 px-3">
-            {([{ key: 'pos', label: 'POS', icon: ShoppingCart }, ...(restaurantEnabled ? [{ key: 'tables' as const, label: 'Tables', icon: DiningTableIcon }] : []), { key: 'reports', label: 'Reports', icon: ChartNoAxesColumn }, { key: 'inventory', label: 'Menu', icon: Utensils }, { key: 'stock', label: 'Stock', icon: Boxes }, { key: 'dashboard', label: 'Promotions', icon: TicketPercent }] as const).map(({ key, label, icon: Icon }) => (
+            {navigationItems.map(({ key, label, icon: Icon }) => (
               <SidebarMenuItem key={key}>
-                <SidebarMenuButton className="h-10 px-3 !transition-none group-data-[collapsible=icon]:!h-10 group-data-[collapsible=icon]:!w-full group-data-[collapsible=icon]:!p-3" isActive={tab === key} onClick={() => selectTab(key)} aria-label={label}>
+                <SidebarMenuButton closeOnSelect className="h-10 px-3 !transition-none group-data-[collapsible=icon]:!h-10 group-data-[collapsible=icon]:!w-full group-data-[collapsible=icon]:!p-3" isActive={tab === key} onClick={() => selectTab(key)} aria-label={label}>
                   <Icon /><span className="transition-opacity duration-200 ease-linear group-data-[collapsible=icon]:opacity-0">{label}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ))}
           </SidebarMenu>
         </SidebarContent>
-        <SidebarFooter className="px-3 py-4">
-          <SidebarMenu><SidebarMenuItem><SidebarMenuButton className="h-10 px-3 !transition-none group-data-[collapsible=icon]:!h-10 group-data-[collapsible=icon]:!w-full group-data-[collapsible=icon]:!p-3" isActive={tab === 'settings'} onClick={() => selectTab('settings')} aria-label="Settings"><Settings /><span className="transition-opacity duration-200 ease-linear group-data-[collapsible=icon]:opacity-0">Settings</span></SidebarMenuButton></SidebarMenuItem></SidebarMenu>
+        <SidebarFooter className="px-3 py-4 md:py-3">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton closeOnSelect className="h-10 px-3 !transition-none group-data-[collapsible=icon]:!h-10 group-data-[collapsible=icon]:!w-full group-data-[collapsible=icon]:!p-3" isActive={tab === 'settings'} onClick={() => selectTab('settings')} aria-label="Settings">
+                <Settings /><span className="transition-opacity duration-200 ease-linear group-data-[collapsible=icon]:opacity-0">Settings</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+          <div className="flex items-center gap-2">
+              {!registerMode && <ShopSwitcher profiles={profiles} active={profiles.find(profile => profile.id === ownerProfileId)} refresh={refreshProfiles} select={profile => selectProfile(profile.id, true)} signIn={addShopProfile} />}
+            <SidebarTrigger className="hidden size-10 shrink-0 p-0 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:inline-flex">
+              <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <rect x="3" y="3" width="18" height="18" rx="2" />
+                <path d="M9 7v10" />
+              </svg>
+            </SidebarTrigger>
+          </div>
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset className="min-h-dvh min-w-0 bg-[#f6f8fc] pt-16 md:pt-0">
+      <SidebarInset className={`min-h-dvh min-w-0 bg-[#f6f8fc] pt-16 ${tab === 'pos' ? 'pb-[calc(152px+env(safe-area-inset-bottom))]' : 'pb-[calc(64px+env(safe-area-inset-bottom))]'} md:py-0`}>
         <div className="mx-auto w-full max-w-[1080pt] p-inset">
           {notification}
+          {(registerMode || branchId !== 'main') && <p className="mb-2 text-sm text-muted-foreground" translate="no">{branchName}{registerName && ` · ${registerName}`}</p>}
           <div className={tab === 'pos' ? 'grid items-start gap-inset lg:grid-cols-[minmax(0,1fr)_255pt] xl:grid-cols-[minmax(0,1fr)_270pt]' : 'block'}>
             <section className="min-w-0">
-              {tab === 'tables' && restaurantEnabled && <TablesPage tables={tables} grid={tableGrid} request={api} refresh={refresh} openOrder={openTableOrder} canOpenOrder={canOpenTableOrder} transferOrder={transferTableOrder} onGuestUpdated={(table, previousVersion) => { if (activeTableId === table.id && activeTableVersion === previousVersion) setActiveTableVersion(table.version) }} itemName={id => products.find(product => product.id === id)?.name || `Product #${id}`} lineTotal={lineTotal} onError={error} />}
+              {tab === 'tables' && restaurantEnabled && <TablesPage registerMode={!ownerAccess} tables={tables} grid={tableGrid} request={api} refresh={refresh} openOrder={openTableOrder} canOpenOrder={canOpenTableOrder} transferOrder={transferTableOrder} onGuestUpdated={(table, previousVersion) => { if (activeTableId === table.id && activeTableVersion === previousVersion) setActiveTableVersion(table.version) }} itemName={id => products.find(product => product.id === id)?.name || `Product #${id}`} lineTotal={lineTotal} onError={error} />}
+              {tab === 'overview' && <DashboardPage sales={activeSales} products={products} stock={stock} expenses={expenses} from={reportFrom} to={reportTo} datePicker={reportDatePicker}
+                onSaveExpense={async (id, input) => {
+                  await api(id === null ? 'expenses' : `expenses/${id}`, id === null ? 'POST' : 'PUT', input)
+                  await refresh()
+                  setNotice({ text: id === null ? 'Expense added' : 'Expense updated', error: false })
+                }}
+                onDeleteExpense={async id => {
+                  await api(`expenses/${id}`, 'DELETE')
+                  await refresh()
+                  setNotice({ text: 'Expense removed', error: false })
+                }}
+              />}
               {tab === 'dashboard' && <>
                 <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center"><PageHeading title="Promotions" /></div>
                 <Card className="mb-inset gap-inset border-0 bg-background p-inset shadow-sm">
@@ -643,34 +1012,51 @@ export function App() {
                     <form onSubmit={savePromotion} className="grid gap-4 lg:grid-cols-3 lg:items-start">
                       <div className="space-y-2"><Label htmlFor="promotion-name">Name</Label><Input id="promotion-name" placeholder="Weekend special" value={promotionName} onChange={event => setPromotionName(event.target.value)} required maxLength={80} /></div>
                       {promotionEffectsForm.map((effect, index) => <div key={index} className="grid min-w-0 grid-cols-2 items-end gap-2">
-                        <div className="min-w-0 space-y-2"><Label>Type {index + 1}{index === 1 && ' (optional)'}</Label><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button type="button" variant="outline" className="w-full justify-between border-input"><span className="truncate">{promotionTypeLabels[effect.type]}</span><ChevronDown /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="start" sideOffset={5} className="z-50 min-w-36 rounded-md border-[0.75pt] border-border bg-background p-1 shadow-md">{(index === 0 ? ['fixed', 'percent', 'free_addon'] : ['none', 'fixed', 'percent', 'free_addon']).map(type => <DropdownMenu.Item key={type} disabled={type !== 'none' && promotionEffectsForm.some((other, i) => i !== index && other.type === type)} onSelect={() => setPromotionEffectsForm(current => current.map((entry, i) => i === index ? { type: type as EffectForm['type'], value: '', addonName: '' } : entry))} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40">{promotionTypeLabels[type as EffectForm['type']]}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
+                        <div className="min-w-0 space-y-2"><Label>Type {index + 1}{index === 1 && ' (optional)'}</Label><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button type="button" variant="outline" className="w-full justify-between border-input"><span className="truncate">{promotionTypeLabels[effect.type]}</span><ChevronDown /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="start" sideOffset={5} className="z-50 min-w-36 rounded-md bg-background p-1 shadow-md">{(index === 0 ? ['fixed', 'percent', 'free_addon', 'buy_two_get_one'] : ['none', 'fixed', 'percent', 'free_addon', 'buy_two_get_one']).map(type => <DropdownMenu.Item key={type} disabled={type !== 'none' && promotionEffectsForm.some((other, i) => i !== index && other.type === type)} onSelect={() => setPromotionEffectsForm(current => current.map((entry, i) => i === index ? { type: type as EffectForm['type'], value: '', addonName: '' } : entry))} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent data-[disabled]:cursor-not-allowed data-[disabled]:opacity-40">{promotionTypeLabels[type as EffectForm['type']]}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
                         {(effect.type === 'fixed' || effect.type === 'percent') && <div className="min-w-0 space-y-2"><Label htmlFor={`promotion-value-${index}`}>{effect.type === 'fixed' ? 'Amount (฿)' : 'Percent (%)'}</Label><Input id={`promotion-value-${index}`} type="number" min={effect.type === 'fixed' ? '0.01' : '1'} max={effect.type === 'percent' ? '100' : undefined} step={effect.type === 'fixed' ? '0.01' : '1'} value={effect.value} onChange={event => setPromotionEffectsForm(current => current.map((entry, i) => i === index ? { ...entry, value: event.target.value } : entry))} required /></div>}
-                        {effect.type === 'free_addon' && <div className="min-w-0 space-y-2"><Label>Free add-on</Label><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button type="button" variant="outline" disabled={!availableAddonNames.length} className="w-full justify-between border-input"><span className="truncate">{effect.addonName || 'Choose add-on'}</span><ChevronDown /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="start" sideOffset={5} className="z-50 max-h-[200pt] min-w-36 overflow-y-auto rounded-md border-[0.75pt] border-border bg-background p-1 shadow-md">{availableAddonNames.map(name => <DropdownMenu.Item key={name} onSelect={() => setPromotionEffectsForm(current => current.map((entry, i) => i === index ? { ...entry, addonName: name } : entry))} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent">{name}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>}
+                        {effect.type === 'free_addon' && <div className="min-w-0 space-y-2"><Label>Free add-on</Label><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button type="button" variant="outline" disabled={!availableAddonNames.length} className="w-full justify-between border-input"><span className="truncate">{effect.addonName || 'Choose add-on'}</span><ChevronDown /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="start" sideOffset={5} className="z-50 max-h-[200pt] min-w-36 overflow-y-auto rounded-md bg-background p-1 shadow-md">{availableAddonNames.map(name => <DropdownMenu.Item key={name} onSelect={() => setPromotionEffectsForm(current => current.map((entry, i) => i === index ? { ...entry, addonName: name } : entry))} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent">{name}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>}
                       </div>)}
+                      <div className="space-y-2 lg:col-span-3">
+                        <Label htmlFor="promotion-usage-limit">Total uses <span className="text-muted-foreground">(optional)</span></Label>
+                        <Input id="promotion-usage-limit" className="max-w-48" type="number" min="1" max="1000000" step="1" placeholder="Unlimited" value={promotionUsageLimit} onChange={event => setPromotionUsageLimit(event.target.value)} />
+                      </div>
                       <div className="flex min-w-0 items-end gap-3 lg:col-span-3">
-                        <div className="min-w-0 flex-1 space-y-2"><Label htmlFor="promotion-categories">Applies to</Label><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button id="promotion-categories" type="button" variant="outline" className="w-full justify-between border-input"><span className="truncate">{promotionCategories === null ? 'All categories' : promotionCategories.length ? promotionCategories.map(category => category || 'Uncategorized').join(', ') : 'Choose categories'}</span><ChevronDown className="shrink-0" /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="start" sideOffset={5} className="z-50 max-h-[200pt] min-w-48 max-w-[calc(100vw-32px)] overflow-y-auto rounded-md border-[0.75pt] border-border bg-background p-1 shadow-md"><DropdownMenu.CheckboxItem checked={promotionCategories === null} onCheckedChange={() => setPromotionCategories(null)} onSelect={event => event.preventDefault()} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none focus:bg-accent"><span className="w-4 text-primary"><DropdownMenu.ItemIndicator>✓</DropdownMenu.ItemIndicator></span>All categories</DropdownMenu.CheckboxItem><DropdownMenu.Separator className="my-1 h-px bg-border" />{visibleCategories.map(category => <DropdownMenu.CheckboxItem key={category} checked={promotionCategories?.includes(category) ?? false} onCheckedChange={checked => setPromotionCategories(current => checked ? [...(current || []), category] : (current || []).filter(value => value !== category))} onSelect={event => event.preventDefault()} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none focus:bg-accent"><span className="w-4 text-primary"><DropdownMenu.ItemIndicator>✓</DropdownMenu.ItemIndicator></span>{category || 'Uncategorized'}</DropdownMenu.CheckboxItem>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
-                        <div className="flex shrink-0 gap-2">{editingPromotionId !== null && <Button type="button" variant="outline" className="border-input" onClick={resetPromotionForm}>Cancel</Button>}<Button type="submit" disabled={busy}>{editingPromotionId === null ? <><Plus /> Add</> : <><SquarePen /> Save changes</>}</Button></div>
+                        <div className="min-w-0 flex-1 space-y-2"><Label htmlFor="promotion-categories">Applies to</Label><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button id="promotion-categories" type="button" variant="outline" className="w-full justify-between border-input"><span className="truncate">{promotionCategories === null ? 'All categories' : promotionCategories.length ? promotionCategories.map(category => category || 'Uncategorized').join(', ') : 'Choose categories'}</span><ChevronDown className="shrink-0" /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="start" sideOffset={5} className="z-50 max-h-[200pt] min-w-48 max-w-[calc(100vw-32px)] overflow-y-auto rounded-md bg-background p-1 shadow-md"><DropdownMenu.CheckboxItem checked={promotionCategories === null} onCheckedChange={() => setPromotionCategories(null)} onSelect={event => event.preventDefault()} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none focus:bg-accent"><span className="w-4 text-primary-ink"><DropdownMenu.ItemIndicator>✓</DropdownMenu.ItemIndicator></span>All categories</DropdownMenu.CheckboxItem><DropdownMenu.Separator className="my-1 h-px bg-border" />{visibleCategories.map(category => <DropdownMenu.CheckboxItem key={category} checked={promotionCategories?.includes(category) ?? false} onCheckedChange={checked => setPromotionCategories(current => checked ? [...(current || []), category] : (current || []).filter(value => value !== category))} onSelect={event => event.preventDefault()} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none focus:bg-accent"><span className="w-4 text-primary-ink"><DropdownMenu.ItemIndicator>✓</DropdownMenu.ItemIndicator></span>{category || 'Uncategorized'}</DropdownMenu.CheckboxItem>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
+                        <div className="flex shrink-0 gap-2">{editingPromotionId !== null && <Button type="button" variant="outline" onClick={resetPromotionForm}>Cancel</Button>}<Button type="submit" disabled={busy}>{editingPromotionId === null ? <><Plus /> Add</> : <><SquarePen /> Save changes</>}</Button></div>
                       </div>
                       {promotions.some(promotion => promotion.id === editingPromotionId && promotion.productIds && promotion.categories == null) && <p className="text-xs text-muted-foreground lg:col-span-3">Saving switches this promotion from selected items to the selected categories.</p>}
                 </form></CardContent></Card>
-                <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border"><CardContent className="px-0">{promotions.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Promotion</TableHead><TableHead>Discount</TableHead><TableHead>Applies to</TableHead><TableHead className="text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader><TableBody>{promotions.map(promotion => <TableRow key={promotion.id}><TableCell className="font-medium first:pl-inset"><span translate="no">{promotion.name}</span>{promotion.hidden && <span className="ml-2 text-xs font-normal text-muted-foreground">Hidden</span>}</TableCell><TableCell>{effectsOf(promotion).map(effectLabel).join(' + ')}</TableCell><TableCell>{promotion.categories ? promotion.categories.map(category => category || 'Uncategorized').join(', ') : promotion.productIds ? 'Selected items (previous scope)' : 'All categories'}</TableCell><TableCell className="text-right last:pr-inset"><div className="flex justify-end gap-2"><Button variant="ghost" size="icon-sm" className={`rounded-full ${promotion.hidden ? "text-muted-foreground hover:text-muted-foreground" : "text-primary hover:text-primary"}`} aria-label={`${promotion.hidden ? "Show" : "Hide"} ${promotion.name}`} onClick={() => togglePromotion(promotion)}>{promotion.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Edit ${promotion.name}`} onClick={() => editPromotion(promotion)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${promotion.name}`} onClick={() => setDeletingPromotionId(promotion.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody></Table> : <p className="p-inset text-sm text-muted-foreground">No promotions yet.</p>}</CardContent></Card>
+                <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border"><CardContent className="px-0">{promotions.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Promotion</TableHead><TableHead>Discount</TableHead><TableHead>Uses</TableHead><TableHead>Applies to</TableHead><TableHead className="text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader><TableBody>{promotions.map(promotion => <TableRow key={promotion.id}><TableCell className="font-medium first:pl-inset"><span translate="no">{promotion.name}</span>{promotion.hidden && <span className="ml-2 text-xs font-normal text-muted-foreground">Hidden</span>}</TableCell><TableCell>{effectsOf(promotion).map(effectLabel).join(' + ')}</TableCell><TableCell><div className="whitespace-nowrap"><span>{promotion.usedCount || 0}</span><span className="text-muted-foreground"> / {promotion.usageLimit ?? 'Unlimited'}</span></div>{promotion.usageLimit != null && <span className="text-xs text-muted-foreground">{Math.max(0, promotion.usageLimit - (promotion.usedCount || 0))} <span>remaining</span></span>}</TableCell><TableCell>{promotion.categories ? promotion.categories.map(category => category || 'Uncategorized').join(', ') : promotion.productIds ? 'Selected items (previous scope)' : 'All categories'}</TableCell><TableCell className="text-right last:pr-inset"><div className="flex justify-end gap-2"><Button variant="ghost" size="icon-sm" className={`rounded-full ${promotion.hidden ? "text-muted-foreground hover:text-muted-foreground" : "text-primary-ink hover:text-primary-ink"}`} aria-label={`${promotion.hidden ? "Show" : "Hide"} ${promotion.name}`} onClick={() => togglePromotion(promotion)}>{promotion.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Edit ${promotion.name}`} onClick={() => editPromotion(promotion)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${promotion.name}`} onClick={() => setDeletingPromotionId(promotion.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody></Table> : <p className="p-inset text-sm text-muted-foreground">No promotions yet.</p>}</CardContent></Card>
               </>}
               {tab === 'pos' && <>
                 <div className="mb-inset grid min-h-[calc(var(--radius-card)*2)] grid-cols-2 items-center gap-inset sm:grid-cols-3 lg:grid-cols-4"><div className="col-span-2 flex min-w-0 items-center gap-inset lg:col-span-3"><PageHeading title="POS" />{menuCategories.length > 0 && <CategorySelector categories={visibleCategories} value={selectedCategory} onChange={setSelectedCategory} />}</div><Input aria-label="Search products" placeholder="Search your catalog..." value={search} onChange={event => setSearch(event.target.value)} className="col-span-2 h-[calc(var(--radius-card)*2)] w-full rounded-full border-0 bg-background px-4 sm:col-span-1" /></div>
-                {activeTableId !== null && <Card className="mb-inset gap-0 border-0 bg-background p-inset shadow-sm"><CardContent className="flex flex-wrap items-center justify-between gap-3 px-0"><div className="flex items-center gap-2 font-semibold"><DiningTableIcon className="size-5 text-primary" />{activeTableName || `Table ${activeTableId}`}{activeTable?.openedAt && <span className="text-xs font-normal text-muted-foreground">{activeTable.guests} guests</span>}</div><div className="flex flex-wrap gap-2">{activeTable && activeTable.version !== activeTableVersion && <Button variant="outline" size="sm" disabled={busy} onClick={() => { if (activeTable.openedAt) { setCart(structuredClone(activeTable.order)); setActiveTableVersion(activeTable.version) } else { setCart([]); setActiveTableId(null); setActiveTableVersion(null); setTab('tables') } }}>Reload saved order</Button>}<Button variant="outline" size="sm" disabled={busy} onClick={leaveTableOrder}>Tables</Button></div></CardContent></Card>}
+                {activeTableId !== null && <Card className="mb-inset gap-0 border-0 bg-background p-inset shadow-sm"><CardContent className="flex flex-wrap items-center justify-between gap-3 px-0"><div className="flex items-center gap-2 font-semibold"><DiningTableIcon className="size-5 text-primary-ink" />{activeTableName || `Table ${activeTableId}`}{activeTable?.openedAt && <span className="text-xs font-normal text-muted-foreground">{activeTable.guests} guests</span>}</div><div className="flex flex-wrap gap-2">{activeTable && activeTable.version !== activeTableVersion && <Button variant="outline" size="sm" disabled={busy} onClick={() => { if (activeTable.openedAt) { setCart(structuredClone(activeTable.order)); setActiveTableVersion(activeTable.version) } else { setCart([]); setActiveTableId(null); setActiveTableVersion(null); setTab('tables') } }}>Reload saved order</Button>}<Button variant="outline" size="sm" disabled={busy} onClick={leaveTableOrder}>Tables</Button></div></CardContent></Card>}
                 {matching.length ? <div className="grid grid-cols-2 content-start gap-inset sm:grid-cols-3 lg:grid-cols-4">
                   {matching.map(product => { const img = product.image || productImages[product.name.trim().toLowerCase()]; return <Card key={product.id} className="gap-0 border-0 bg-background py-0 shadow-sm transition-shadow duration-300 ease-in-out hover:shadow-md">
                     <Button variant="ghost" className="h-full w-full flex-col items-start justify-start gap-inset rounded-card p-inset text-left whitespace-normal text-foreground duration-300 ease-in-out hover:bg-[#f8faff] hover:text-foreground" onClick={() => { if (product.addons.length) { setSelectingProduct(product); setSelectedAddons([]) } else addToCart(product) }}>
-                      {img ? <img src={img} alt={product.name} className="mb-auto aspect-square w-full rounded-lg object-cover" /> : <span className="mb-auto grid aspect-square w-full place-items-center rounded-lg bg-[#edf4fc] text-primary"><Package className="size-8" /></span>}
+                      {img ? <img src={img} alt={product.name} className="mb-auto aspect-square w-full rounded-lg object-cover" /> : <span className="mb-auto grid aspect-square w-full place-items-center rounded-lg bg-primary/10 text-primary-ink"><Package className="size-8" /></span>}
                       <div className="flex w-full flex-col gap-0.5">
                         <span className="line-clamp-1 text-lg leading-tight font-semibold tracking-tight text-foreground" translate="no">{product.name}</span>
-                        <span className="text-sm leading-tight font-semibold text-primary">{money(product.price)}</span>
+                        <span className="text-sm leading-tight font-semibold text-primary-ink">{money(product.price)}</span>
                       </div>
                     </Button>
                   </Card> })}
-                </div> : search || selectedCategory !== null ? <Card className="min-h-52 items-center justify-center border-0 bg-background shadow-sm"><CardContent className="text-center"><h2 className="font-semibold">No matching products</h2><p className="mt-1 text-sm text-muted-foreground">Try another search or category.</p></CardContent></Card> : <Card className="relative min-h-[300pt] justify-center overflow-hidden border-0 bg-primary text-white shadow-lg shadow-primary/10"><div aria-hidden="true" className="absolute -right-20 -top-28 size-80 rounded-full bg-white/15 blur-3xl" /><CardContent className="relative z-10 max-w-[315pt]"><span className="mb-7 grid size-12 place-items-center rounded-lg bg-white/10 text-[#a8c7ff]"><Package className="size-6" /></span><p className="mb-2 text-xs font-semibold tracking-[.18em] text-[#9bbcf7]">READY WHEN YOU ARE</p><h2 className="text-3xl font-semibold leading-tight tracking-tight">Start with your first product.</h2><p className="mt-3 max-w-sm text-sm leading-6 text-[#c5d3e8]">Add products to your catalog, then tap any item here to ring it up.</p><Button variant="secondary" className="mt-7 bg-white text-primary hover:bg-[#eaf1ff]" onClick={() => { setTab('inventory'); openProduct() }}><Plus /> Add a product</Button></CardContent><div aria-hidden="true" className="absolute right-8 top-20 hidden h-56 w-44 rotate-[-10deg] rounded-lg border-[0.75pt] border-white/15 bg-white/10 p-5 shadow-2xl backdrop-blur-sm sm:block"><div className="mb-5 grid size-12 place-items-center rounded-lg bg-white/15"><Package className="size-6 text-white" /></div><div className="h-2 w-28 rounded-[3pt] bg-white/40" /><div className="mt-3 h-2 w-20 rounded-[3pt] bg-white/20" /><div className="mt-10 h-[0.75pt] bg-white/20" /><div className="mt-5 h-3 w-16 rounded-[3pt] bg-white/60" /></div></Card>}
+                </div> : search || selectedCategory !== null ? <Card className="min-h-52 items-center justify-center border-0 bg-background shadow-sm"><CardContent className="text-center"><h2 className="font-semibold">No matching products</h2><p className="mt-1 text-sm text-muted-foreground">Try another search or category.</p></CardContent></Card> : <Card className="relative min-h-[300pt] justify-center overflow-hidden border-0 bg-primary text-primary-foreground shadow-lg shadow-primary/10"><div aria-hidden="true" className="absolute -right-20 -top-28 size-80 rounded-full bg-white/15 blur-3xl" /><CardContent className="relative z-10 max-w-[315pt]"><span className="mb-7 grid size-12 place-items-center rounded-lg bg-white/10 text-primary-foreground"><Package className="size-6" /></span><p className="mb-2 text-xs font-semibold tracking-[.18em] text-primary-foreground">READY WHEN YOU ARE</p><h2 className="text-3xl font-semibold leading-tight tracking-tight">{canEditCatalog ? 'Start with your first product.' : 'No products available'}</h2>{canEditCatalog && <>
+                  <p className="mt-3 max-w-sm text-sm leading-6 text-primary-foreground">Add products to your catalog, then tap any item here to ring it up.</p><Button variant="secondary" className="mt-7 bg-white text-primary-ink hover:bg-sidebar-accent" onClick={() => { setTab('inventory'); openProduct() }}><Plus /> Add a product</Button>
+                </>}</CardContent><div aria-hidden="true" className="absolute right-8 top-20 hidden h-56 w-44 rotate-[-10deg] rounded-lg border-[0.75pt] border-white/15 bg-white/10 p-5 shadow-2xl backdrop-blur-sm sm:block"><div className="mb-5 grid size-12 place-items-center rounded-lg bg-white/15"><Package className="size-6 text-white" /></div><div className="h-2 w-28 rounded-[3pt] bg-white/40" /><div className="mt-3 h-2 w-20 rounded-[3pt] bg-white/20" /><div className="mt-10 h-[0.75pt] bg-white/20" /><div className="mt-5 h-3 w-16 rounded-[3pt] bg-white/60" /></div></Card>}
               </>}
-              {tab === 'stock' && <StockPage stock={stock} savePurchase={async (id, input) => {
+              {tab === 'stock' && <StockPage sharedItems={!ownerAccess || currentBranchId !== "main"} stock={stock} removeItem={ownerAccess && currentBranchId === 'main' ? async id => {
+                await api(`stock/${id}`, 'DELETE')
+                await refresh()
+              } : undefined} saveEdit={async (id, input) => {
+                try {
+                  const item = await api<StockItem>(`stock/${id}`, 'PATCH', input)
+                  setStock(current => current.map(entry => entry.id === id ? item : entry))
+                } catch (cause) {
+                  await refresh().catch(() => {})
+                  throw cause
+                }
+              }} savePurchase={async (id, input) => {
                 const item = await api<StockItem>(id === null ? 'stock' : `stock/${id}/restock`, 'POST', input)
                 setStock(current => current.some(entry => entry.id === item.id)
                   ? current.map(entry => entry.id === item.id ? item : entry)
@@ -679,47 +1065,43 @@ export function App() {
               {tab === 'inventory' && <>
                 <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] flex-wrap items-center justify-between gap-3"><PageHeading title="Menu" /><div className="flex flex-wrap items-center gap-2"><MenuImport names={products.map(product => product.name)} onError={error} onImport={async csv => { const result = await api<{ added: number; skipped: number }>('products/import', 'POST', { csv }); await refresh(); setNotice({ text: `${result.added} menu ${result.added === 1 ? 'item' : 'items'} added${result.skipped ? ` · ${result.skipped} skipped` : ''}`, error: false }) }} /><Button className="h-[calc(var(--radius-card)*2)] rounded-full has-[>svg]:px-inset" onClick={() => openProduct()}><Plus /> Add product</Button></div></div>
                 {products.length ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border">
-                  <CardContent className="px-0"><Table><TableHeader><TableRow>{([{ key: 'name', label: 'Product', width: 'w-[24%] first:pl-inset' }, { key: 'category', label: 'Category', width: 'w-[14%]' }, { key: 'priority', label: 'Priority', width: 'w-[14%]' }] as const).map(column => <TableHead key={column.key} className={column.width} aria-sort={menuSort.key === column.key ? menuSort.direction === 'asc' ? 'ascending' : 'descending' : 'none'}><button type="button" className="inline-flex items-center gap-2 rounded-sm py-2 transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-ring" aria-label={`Sort ${column.label.toLowerCase()} ${column.key === 'priority' ? menuSort.key === column.key && menuSort.direction === 'asc' ? 'Low to High' : 'High to Low' : menuSort.key === column.key && menuSort.direction === 'asc' ? 'Z to A' : 'A to Z'}`} onClick={() => sortMenu(column.key)}>{column.label}{menuSort.key !== column.key ? <ArrowUpDown className="size-3.5" aria-hidden="true" /> : menuSort.direction === 'asc' ? <ArrowUp className="size-3.5 text-primary" aria-hidden="true" /> : <ArrowDown className="size-3.5 text-primary" aria-hidden="true" />}</button></TableHead>)}<TableHead className="w-[12%]">Price</TableHead><TableHead className="w-[20%]">Add-ons</TableHead><TableHead className="w-[16%] text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader>
-                    <TableBody>{sortedMenu.map(product => <TableRow key={product.id} className={product.hidden ? 'text-muted-foreground' : undefined}><TableCell className="font-medium first:pl-inset"><span translate="no">{product.name}</span>{product.hidden && <span className="ml-2 text-xs font-normal text-muted-foreground">Hidden</span>}</TableCell><TableCell>{product.category || '—'}</TableCell><TableCell>{priorityLabel[product.priority]}</TableCell><TableCell>{money(product.price)}</TableCell><TableCell>{product.addons.length ? product.addons.map(addon => `${addon.name} ${money(addon.price)}`).join(', ') : '—'}</TableCell><TableCell className="text-right last:pr-2"><div className="flex items-center justify-end gap-2"><Button variant="ghost" size="icon-sm" className={`rounded-full ${product.hidden ? 'text-muted-foreground hover:text-muted-foreground' : 'text-primary hover:text-primary'}`} aria-label={`${product.hidden ? 'Show' : 'Hide'} ${product.name}`} onClick={() => api(`products/${product.id}`, 'PATCH', { hidden: !product.hidden }).then(refresh).catch(error)}>{product.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon-sm" className="translate-x-1 rounded-full" aria-label={`Edit ${product.name}`} onClick={() => openProduct(product)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Delete ${product.name}`} onClick={() => setDeletingId(product.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody>
+                  <CardContent className="px-0"><Table><TableHeader><TableRow>{([{ key: 'name', label: 'Product', width: 'w-[24%] first:pl-inset' }, { key: 'category', label: 'Category', width: 'w-[14%]' }, { key: 'priority', label: 'Priority', width: 'w-[14%]' }] as const).map(column => <TableHead key={column.key} className={column.width} aria-sort={menuSort.key === column.key ? menuSort.direction === 'asc' ? 'ascending' : 'descending' : 'none'}><button type="button" className="inline-flex items-center gap-2 rounded-sm py-2 transition-colors hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring" aria-label={`Sort ${column.label.toLowerCase()} ${column.key === 'priority' ? menuSort.key === column.key && menuSort.direction === 'asc' ? 'Low to High' : 'High to Low' : menuSort.key === column.key && menuSort.direction === 'asc' ? 'Z to A' : 'A to Z'}`} onClick={() => sortMenu(column.key)}>{column.label}{menuSort.key !== column.key ? <ArrowUpDown className="size-3.5" aria-hidden="true" /> : menuSort.direction === 'asc' ? <ArrowUp className="size-3.5 text-primary-ink" aria-hidden="true" /> : <ArrowDown className="size-3.5 text-primary-ink" aria-hidden="true" />}</button></TableHead>)}<TableHead className="w-[12%]">Price</TableHead><TableHead className="w-[20%]">Add-ons</TableHead><TableHead className="w-[16%] text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader>
+                    <TableBody>{sortedMenu.map(product => <TableRow key={product.id} className={product.hidden ? 'text-muted-foreground' : undefined}><TableCell className="font-medium first:pl-inset"><span translate="no">{product.name}</span>{product.hidden && <span className="ml-2 text-xs font-normal text-muted-foreground">Hidden</span>}</TableCell><TableCell>{product.category || '—'}</TableCell><TableCell>{priorityLabel[product.priority]}</TableCell><TableCell>{money(product.price)}</TableCell><TableCell>{product.addons.length ? product.addons.map(addon => `${addon.name} ${money(addon.price)}`).join(', ') : '—'}</TableCell><TableCell className="text-right last:pr-2"><div className="flex items-center justify-end gap-2"><Button variant="ghost" size="icon-sm" className={`rounded-full ${product.hidden ? 'text-muted-foreground hover:text-muted-foreground' : 'text-primary-ink hover:text-primary-ink'}`} aria-label={`${product.hidden ? 'Show' : 'Hide'} ${product.name}`} onClick={() => api(`products/${product.id}`, 'PATCH', { hidden: !product.hidden }).then(refresh).catch(error)}>{product.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon-sm" className="translate-x-1 rounded-full" aria-label={`Edit ${product.name}`} onClick={() => openProduct(product)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Delete ${product.name}`} onClick={() => setDeletingId(product.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody>
                   </Table></CardContent>
-                </Card> : <Card className="min-h-64 items-center justify-center border-0 bg-background shadow-sm"><CardContent className="flex flex-col items-center text-center"><span className="mb-4 grid size-12 place-items-center rounded-lg bg-[#edf4fc] text-primary"><Utensils className="size-5" /></span><h2 className="font-semibold">No products in your catalog</h2><p className="mt-1 text-sm text-muted-foreground">Add a product to make it available at the register.</p></CardContent></Card>}
+                </Card> : <Card className="min-h-64 items-center justify-center border-0 bg-background shadow-sm"><CardContent className="flex flex-col items-center text-center"><span className="mb-4 grid size-12 place-items-center rounded-lg bg-primary/10 text-primary-ink"><Utensils className="size-5" /></span><h2 className="font-semibold">No products in your catalog</h2><p className="mt-1 text-sm text-muted-foreground">Add a product to make it available at the register.</p></CardContent></Card>}
               </>}
               {tab === 'reports' && <>
-                {reportView === null ? <>
-                  <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center"><PageHeading title="Reports" /></div>
-                  <div className="grid gap-inset sm:grid-cols-2">{([{ view: 'sales', title: 'Sales report' }, { view: 'menu', title: 'Menu report' }] as const).map(({ view, title }) => <button key={view} type="button" onClick={() => setReportView(view)} className="flex items-center gap-2 rounded-card bg-background p-inset text-left shadow-sm transition-shadow hover:shadow-md">{view === 'menu' ? <ConciergeBell className="size-6 shrink-0 text-primary" /> : <ChartNoAxesColumn className="size-6 shrink-0 text-primary" />}<span className="flex h-9 min-w-0 flex-1 items-center gap-2 text-base font-semibold">{title}<ChevronRight className="size-4 shrink-0" /></span></button>)}</div>
-                </> : <>
-                <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] flex-wrap items-center justify-between gap-3"><h1 className="text-[21pt] font-bold leading-tight tracking-tight"><button type="button" className="text-muted-foreground transition-colors duration-300 ease-in-out hover:text-primary" onClick={() => setReportView(null)}>Reports</button><span className="mx-2">/</span>{reportView === 'sales' ? 'Sales report' : 'Menu report'}</h1>
-                  <Popover.Root open={datePickerOpen} onOpenChange={open => { setDatePickerOpen(open); if (open) { setDraftFrom(reportFrom); setDraftTo(reportTo); setDateAnchor(null); setCalendarMonth(`${reportTo.slice(0, 7)}-01`) } }}>
-                    <Popover.Trigger asChild><Button variant="outline" className="h-11 w-full justify-start gap-3 rounded-full border-0 bg-background text-foreground shadow-sm sm:w-auto"><CalendarDays className="text-primary" />{new Date(`${reportFrom}T12:00:00`).toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}{reportFrom !== reportTo && ` – ${new Date(`${reportTo}T12:00:00`).toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`}</Button></Popover.Trigger>
-                    <Popover.Portal><Popover.Content align="end" sideOffset={8} className="z-50 w-[min(330pt,calc(100vw-24pt))] rounded-card border-[0.75pt] border-border bg-background p-inset shadow-xl outline-none">
-                      <div className="mb-4 grid grid-cols-4 gap-2">{[['Today', 1], ['Yesterday', -1], ['7 days', 7], ['14 days', 14]].map(([label, days]) => <Button key={label} variant="outline" size="sm" className="min-w-0 px-1 text-xs" onClick={() => { if (days === -1) { const yesterday = shiftDate(today, -1); setDraftFrom(yesterday); setDraftTo(yesterday); setDateAnchor(null) } else setReportPreset(Number(days)) }}>{label}</Button>)}</div>
-                      <div className="mb-3 flex items-center justify-between"><Button variant="ghost" size="icon-sm" aria-label="Previous month" onClick={() => setCalendarMonth(dateKey(new Date(monthDate.getFullYear(), monthDate.getMonth() - 1, 1)))}><ChevronLeft /></Button><strong className="text-sm">{monthDate.toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { month: 'long', year: 'numeric' })}</strong><Button variant="ghost" size="icon-sm" aria-label="Next month" onClick={() => setCalendarMonth(dateKey(new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 1)))}><ChevronRight /></Button></div>
-                      <div className="grid grid-cols-7 text-center text-xs text-muted-foreground">{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => <span key={day} className="py-1">{day}</span>)}</div>
-                      <div className="grid grid-cols-7 gap-y-1">{Array.from({ length: monthDate.getDay() + monthLength }, (_, index) => { const number = index - monthDate.getDay() + 1; if (number < 1) return <span key={index} />; const day = `${calendarMonth.slice(0, 7)}-${String(number).padStart(2, '0')}`; const start = day === draftFrom; const end = day === draftTo; const middle = day > draftFrom && day < draftTo; return <button key={day} type="button" disabled={day > today} aria-label={new Date(`${day}T12:00:00`).toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} aria-pressed={day >= draftFrom && day <= draftTo} onClick={() => selectReportDay(day)} className={`relative flex h-8 items-center justify-center text-sm transition-colors disabled:text-muted-foreground/40 ${middle ? 'bg-primary/10 text-primary' : 'hover:bg-muted'} ${start && !end ? 'before:absolute before:inset-y-0 before:right-0 before:w-1/2 before:bg-primary/10' : ''} ${end && !start ? 'before:absolute before:inset-y-0 before:left-0 before:w-1/2 before:bg-primary/10' : ''}`}><span className={`relative z-10 flex size-8 items-center justify-center rounded-full ${start || end ? 'bg-primary text-white' : ''}`}>{number}</span></button> })}</div>
-                      <div className="mt-4 flex justify-end gap-2"><Button variant="outline" size="sm" onClick={() => setDatePickerOpen(false)}>Cancel</Button><Button size="sm" disabled={dayCount(draftFrom, draftTo) > 366} onClick={() => { setReportRange({ from: draftFrom, to: draftTo }); setDatePickerOpen(false) }}>Select</Button></div>
-                    </Popover.Content></Popover.Portal>
-                  </Popover.Root>
+                <div className="mb-inset flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                  <h1 className="min-h-[calc(var(--radius-card)*2)] content-center text-[21pt] font-bold leading-tight tracking-tight">
+                    {reportView === null ? 'Reports' : <>
+                      <button type="button" className="text-muted-foreground transition-colors duration-300 ease-in-out hover:text-primary-ink" onClick={() => setReportView(null)}>Reports</button>
+                      <span className="mx-2">/</span>{reportView === 'sales' ? 'Sales report' : 'Menu report'}
+                    </>}
+                  </h1>
+                  {reportView !== null && reportDatePicker}
                 </div>
+                {reportView === null ? <>
+                  <div className="grid gap-inset sm:grid-cols-2">{([{ view: 'sales', title: 'Sales report' }, { view: 'menu', title: 'Menu report' }] as const).map(({ view, title }) => <button key={view} type="button" onClick={() => setReportView(view)} className="flex items-center gap-2 rounded-card bg-background p-inset text-left shadow-sm transition-shadow hover:shadow-md">{view === 'menu' ? <ConciergeBell className="size-6 shrink-0 text-primary-ink" /> : <ChartNoAxesColumn className="size-6 shrink-0 text-primary-ink" />}<span className="flex h-9 min-w-0 flex-1 items-center gap-2 text-base font-semibold">{title}<ChevronRight className="size-4 shrink-0" /></span></button>)}</div>
+                </> : <>
                 {!validReportRange ? <Alert variant="destructive" className="mb-inset"><AlertDescription>Choose a date range of up to 366 days.</AlertDescription></Alert> : reportView === 'menu' ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border"><CardContent className="px-0">{menuRows.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Menu item</TableHead><TableHead className="text-right">Quantity sold</TableHead><TableHead className="text-right last:pr-inset">Gross sales</TableHead></TableRow></TableHeader><TableBody>{menuRows.map((item, index) => <TableRow key={item.id}><TableCell className="font-medium first:pl-inset" translate="no">{index + 1}. {item.name}</TableCell><TableCell className="text-right">{item.quantity}</TableCell><TableCell className="text-right last:pr-inset">{money(item.gross)}</TableCell></TableRow>)}</TableBody></Table> : <div className="p-inset text-center text-sm text-muted-foreground">No items sold in this date range.</div>}</CardContent></Card> : <>
                 <Card className="mb-inset gap-inset border-0 bg-background p-inset shadow-sm">
                   <CardContent className="space-y-inset px-0">
                     <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-muted-foreground">Total sales</p><strong className="mt-2 block text-4xl font-bold tracking-tight sm:text-5xl">{money(saleSum)}</strong><p className="mt-2 text-sm text-muted-foreground">{changePercent === null ? 'No sales in the previous period' : <><span className={changePercent >= 0 ? 'font-semibold text-emerald-600' : 'font-semibold text-destructive'}>{changePercent >= 0 ? '▲' : '▼'} {Math.abs(changePercent).toFixed(1)}%</span> compared with {priorFrom} – {priorTo}</>}</p></div><Button variant="secondary" size="icon" className="rounded-full" aria-label="Download sales report CSV" onClick={exportReport} disabled={!filteredSales.length}><Download /></Button></div>
                     <div className="grid gap-inset border-t-[0.75pt] border-border pt-inset xl:grid-cols-2">
                       <SalesChart data={chartSales} title={reportDays === 1 ? 'Hourly sales' : 'Daily sales'} />
-                      <div className="grid grid-cols-2 gap-3">{[[String(filteredSales.length), 'Total bills'], [money(filteredSales.length ? Math.round(saleSum / filteredSales.length) : 0), 'Avg. basket size'], [money(discountSum), 'Discounts given'], [String(itemCount), 'Items sold'], [String(dineInGuests), 'Dine-in guests'], [dineInGuests ? money(Math.round(dineInTotal / dineInGuests)) : '—', 'Dine-in avg. per guest']].map(([value, label]) => <div key={label} className="rounded-lg border-[0.75pt] border-border p-3"><p className="text-xs font-medium text-muted-foreground">{label}</p><p className="mt-2 text-lg font-semibold tracking-tight sm:text-xl">{value}</p></div>)}</div>
+                      <div className="grid grid-cols-2 gap-3">{[[String(filteredSales.length), 'Total bills'], [money(filteredSales.length ? Math.round(saleSum / filteredSales.length) : 0), 'Avg. basket size'], [money(discountSum), 'Discounts given'], [String(itemCount), 'Items sold'], ...(restaurantEnabled ? [[String(dineInGuests), 'Dine-in guests'], [dineInGuests ? money(Math.round(dineInTotal / dineInGuests)) : '—', 'Dine-in avg. per guest']] : [])].map(([value, label]) => <div key={label} className="rounded-lg border-[0.75pt] border-border p-3"><p className="text-xs font-medium text-muted-foreground">{label}</p><p className="mt-2 text-lg font-semibold tracking-tight sm:text-xl">{value}</p></div>)}</div>
                     </div>
                   </CardContent>
                 </Card>
-                <div className="mb-inset flex h-[calc(var(--radius-card)*2)] w-full items-center gap-3"><Input aria-label="Search sales" placeholder="Search items or sale number..." value={reportSearch} onChange={event => setReportSearch(event.target.value)} className="h-full min-w-0 flex-1 rounded-full border-0 bg-background px-4 shadow-sm" /><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button aria-label={`Filter payment: ${paymentFilter === 'all' ? 'All payments' : paymentLabel(paymentFilter)}`} className="h-full rounded-full px-4 shadow-sm">Filter<ChevronDown /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={6} className="z-50 min-w-36 rounded-md border-[0.75pt] border-border bg-background p-1 shadow-md duration-200 ease-linear data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2">{['all', ...paymentTypes].map(type => <DropdownMenu.Item key={type} onSelect={() => setPaymentFilter(type)} className="cursor-pointer rounded-md px-3 py-2 text-sm text-primary outline-none focus:bg-accent" aria-label={`Show ${type === 'all' ? 'all payments' : paymentLabel(type)}`}><span translate={type.startsWith('manual:') ? 'no' : undefined}>{type === 'all' ? 'All payments' : paymentLabel(type)}</span>{paymentFilter === type ? ' ✓' : ''}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
-                {filteredSales.length ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border"><CardContent className="px-0"><Table><TableHeader><TableRow><TableHead className="first:pl-inset">Date</TableHead><TableHead>Items</TableHead><TableHead>Total</TableHead><TableHead className="text-right last:pr-inset" aria-sort={paymentSort === null ? 'none' : paymentSort === 'asc' ? 'ascending' : 'descending'}><button type="button" className="inline-flex items-center gap-2" onClick={() => setPaymentSort(current => current === 'asc' ? 'desc' : 'asc')}>Payment<ArrowUpDown className="size-3.5" /></button></TableHead></TableRow></TableHeader><TableBody>{sortedSales.map(sale => <Fragment key={sale.id}>
+                <div className="mb-inset flex h-[calc(var(--radius-card)*2)] w-full items-center gap-3"><Input aria-label="Search sales" placeholder="Search items or sale number..." value={reportSearch} onChange={event => setReportSearch(event.target.value)} className="h-full min-w-0 flex-1 rounded-full border-0 bg-background px-4 shadow-sm" /><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button aria-label={`Filter payment: ${paymentFilter === 'all' ? 'All payments' : paymentLabel(paymentFilter)}`} className="h-full rounded-full px-4 shadow-sm">Filter<ChevronDown /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={6} className="z-50 min-w-36 rounded-md bg-background p-1 shadow-md duration-200 ease-linear data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2">{['all', ...paymentTypes].map(type => <DropdownMenu.Item key={type} onSelect={() => setPaymentFilter(type)} className="cursor-pointer rounded-md px-3 py-2 text-sm text-primary-ink outline-none focus:bg-accent" aria-label={`Show ${type === 'all' ? 'all payments' : paymentLabel(type)}`}><span translate={type.startsWith('manual:') ? 'no' : undefined}>{type === 'all' ? 'All payments' : paymentLabel(type)}</span>{paymentFilter === type ? ' ✓' : ''}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
+                {matchingSales.length ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border"><CardContent className="px-0"><Table><TableHeader><TableRow><TableHead className="first:pl-inset">Date</TableHead><TableHead>Items</TableHead><TableHead>Total</TableHead><TableHead className="text-right last:pr-inset" aria-sort={paymentSort === null ? 'none' : paymentSort === 'asc' ? 'ascending' : 'descending'}><button type="button" className="inline-flex items-center gap-2" onClick={() => setPaymentSort(current => current === 'asc' ? 'desc' : 'asc')}>Payment<ArrowUpDown className="size-3.5" /></button></TableHead></TableRow></TableHeader><TableBody>{sortedSales.map(sale => <Fragment key={sale.id}>
                   <TableRow className={sale.items.length > 1 && renderedSaleId === sale.id ? 'border-b-0' : undefined}>
-                    <TableCell className="first:pl-inset">{new Date(sale.date).toLocaleString(language === 'th' ? 'th-TH' : 'en-GB')}</TableCell>
+                    <TableCell className="first:pl-inset">{new Date(sale.date).toLocaleString(language === 'th' ? 'th-TH' : 'en-GB')}{sale.editedAt && <Badge className="ml-2" variant={sale.voidedAt ? 'destructive' : 'outline'}>{sale.voidedAt ? 'Voided' : 'Edited'}</Badge>}</TableCell>
                     <TableCell translate="no">
-                      {sale.items.length > 1 ? <button type="button" className="inline-flex items-center gap-2 text-left hover:text-primary" aria-label={`${expandedSaleId === sale.id ? 'Hide' : 'Show'} items for sale ${sale.id}`} aria-expanded={expandedSaleId === sale.id} onClick={() => toggleSaleDetails(sale.id)}>{sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join(', ')}<ChevronDown className={`size-4 shrink-0 transition-transform duration-250 ease-in-out ${expandedSaleId === sale.id ? 'rotate-180' : ''}`} /></button> : sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join(', ')}
+                      {sale.items.length > 1 ? <button type="button" className="inline-flex items-center gap-2 text-left hover:text-primary-ink" aria-label={`${expandedSaleId === sale.id ? 'Hide' : 'Show'} items for sale ${sale.id}`} aria-expanded={expandedSaleId === sale.id} onClick={() => toggleSaleDetails(sale.id)}>{sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join(', ')}<ChevronDown className={`size-4 shrink-0 transition-transform duration-250 ease-in-out ${expandedSaleId === sale.id ? 'rotate-180' : ''}`} /></button> : sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join(', ')}
                     </TableCell>
-                    <TableCell>{money(sale.total)}</TableCell>
-                    <TableCell className="text-right last:pr-inset"><Badge variant="secondary" className="translate-x-1"><span translate={sale.payment.startsWith('manual:') ? 'no' : undefined}>{paymentLabel(sale.payment)}</span></Badge></TableCell>
+                    <TableCell><span className={sale.voidedAt ? 'text-muted-foreground line-through' : undefined}>{money(sale.total)}</span></TableCell>
+                    <TableCell className="text-right last:pr-inset"><div className="inline-flex items-center gap-2"><Badge variant="secondary"><span translate={sale.payment.startsWith('manual:') ? 'no' : undefined}>{paymentLabel(sale.payment)}</span></Badge>{ownerAccess && !sale.voidedAt && <Button type="button" size="icon-sm" variant="ghost" aria-label={`Edit sale #${sale.id}`} onClick={() => setSaleEdit({ sale, payment: sale.payment, voidSale: false })}><SquarePen /></Button>}</div></TableCell>
                   </TableRow>
                   {sale.items.length > 1 && renderedSaleId === sale.id && <>
                     {sale.items.map((item, index) => {
@@ -728,16 +1110,44 @@ export function App() {
                     })}
                     {!!sale.discount && <TableRow aria-hidden={expandedSaleId !== sale.id} className="bg-muted/30 hover:bg-muted/30"><TableCell className="h-0 p-0" /><TableCell className="h-0 p-0"><AnimatedSize open={expandedSaleId === sale.id}><div className="px-4 pt-1 pb-3">Discount</div></AnimatedSize></TableCell><TableCell className="h-0 p-0"><AnimatedSize open={expandedSaleId === sale.id}><div className="px-4 pt-1 pb-3">−{money(sale.discount)}</div></AnimatedSize></TableCell><TableCell className="h-0 p-0" /></TableRow>}
                   </>}
-                </Fragment>)}</TableBody></Table></CardContent></Card> : <Card className="min-h-56 items-center justify-center border-0 bg-background shadow-sm"><CardContent className="text-center"><span className="mx-auto mb-4 grid size-12 place-items-center rounded-lg bg-[#edf4fc] text-primary"><ChartNoAxesColumn className="size-5" /></span><h2 className="font-semibold">{sales.length ? 'No matching sales' : 'No sales yet'}</h2></CardContent></Card>}
+                </Fragment>)}</TableBody></Table></CardContent></Card> : <Card className="min-h-56 items-center justify-center border-0 bg-background shadow-sm"><CardContent className="text-center"><span className="mx-auto mb-4 grid size-12 place-items-center rounded-lg bg-primary/10 text-primary-ink"><ChartNoAxesColumn className="size-5" /></span><h2 className="font-semibold">{sales.length ? 'No matching sales' : 'No sales yet'}</h2></CardContent></Card>}
                 </>}
                 </>}
               </>}
-              {tab === 'settings' && <>
-                <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center"><PageHeading title="Settings" /></div>
+              {tab === 'settings' && <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center"><PageHeading title="Settings" /></div>}
+              {tab === 'settings' && registerMode && <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                <CardContent className="flex flex-wrap items-center justify-between gap-3 px-0">
+                  <h2 className="font-semibold">Device access</h2>
+                  <div className="flex flex-wrap gap-2">
+                    {ownerAccess && ownerProfileId && <Button type="button" variant="outline" onClick={() => selectProfile(ownerProfileId)}>Owner settings</Button>}
+                    <Button type="button" variant="outline" className="border-destructive text-destructive hover:bg-destructive hover:text-white" disabled={busy} onClick={lockDevice}><LogOut /> Lock device</Button>
+                  </div>
+                </CardContent>
+              </Card>}
+              {tab === 'settings' && !registerMode && <>
+                <div className="mb-inset">
+                  <ShopManagement request={api} branchId={branchId} initialCode={pairingCode} />
+                </div>
                 <div className="space-y-inset">
                   <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
                     <CardHeader className="px-0"><CardTitle>Username</CardTitle></CardHeader>
-                    <CardContent className="px-0"><form onSubmit={saveUsername} className="max-w-[420pt] space-y-2"><Label htmlFor="settings-username">Username</Label><div className="flex items-center gap-2"><Input id="settings-username" autoComplete="username" value={settingsLoaded ? settingsUsername : ''} placeholder="Loading…" readOnly={!editingUsername} className={`min-w-0 flex-1 ${!editingUsername ? 'text-muted-foreground' : ''}`} onChange={event => setSettingsUsername(event.target.value)} required minLength={3} maxLength={50} pattern="[A-Za-z0-9._-]+" /><div className="flex shrink-0 items-center"><div aria-hidden={!editingUsername} className={`overflow-hidden transition-[width,opacity] duration-300 ease-in-out motion-reduce:transition-none ${editingUsername ? 'w-20 opacity-100' : 'w-0 opacity-0'}`}><div className="pr-2"><Button type="button" variant="outline" className="w-full border-destructive px-2 text-destructive hover:bg-destructive hover:text-white" disabled={busy || !editingUsername} tabIndex={editingUsername ? 0 : -1} onClick={() => { setSettingsUsername(usernameBeforeEdit.current); setEditingUsername(false) }}>Cancel</Button></div></div><Button type="submit" className="w-16 px-2" disabled={busy || !settingsLoaded}>{editingUsername ? 'Save' : 'Edit'}</Button></div></div></form></CardContent>
+                    <CardContent className="px-0"><form onSubmit={saveUsername} className="max-w-[420pt] space-y-2"><Label htmlFor="settings-username">Username</Label><div className="flex items-center gap-2"><Input id="settings-username" autoComplete="username" value={settingsLoaded ? settingsUsername : ''} placeholder="Loading…" readOnly={!editingUsername} className={`min-w-0 flex-1 ${!editingUsername ? 'text-muted-foreground' : ''}`} onChange={event => setSettingsUsername(event.target.value)} required minLength={3} maxLength={50} pattern="[A-Za-z0-9._-]+" /><div className="flex shrink-0 items-center"><div aria-hidden={!editingUsername} className={`overflow-hidden transition-[width,opacity] duration-300 ease-in-out motion-reduce:transition-none ${editingUsername ? 'w-20 opacity-100' : 'w-0 opacity-0'}`}><div className="pr-2"><Button type="button" variant="outline" className="w-full px-2 text-destructive hover:bg-destructive hover:text-white" disabled={busy || !editingUsername} tabIndex={editingUsername ? 0 : -1} onClick={() => { setSettingsUsername(usernameBeforeEdit.current); setEditingUsername(false) }}>Cancel</Button></div></div><Button type="submit" className="w-16 px-2" disabled={busy || !settingsLoaded}>{editingUsername ? 'Save' : 'Edit'}</Button></div></div></form></CardContent>
+                  </Card>
+                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                    <CardHeader className="px-0"><CardTitle>Email</CardTitle></CardHeader>
+                    <CardContent className="px-0">
+                      <form onSubmit={saveEmail} className="max-w-[420pt] space-y-3">
+                        <div className="space-y-2">
+                          <Label htmlFor="settings-email">Email</Label>
+                          <div className="flex items-center gap-2">
+                            <Input id="settings-email" type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254} value={settingsLoaded ? settingsEmail : ''} placeholder={settingsLoaded ? 'Not set' : 'Loading…'} readOnly={!editingEmail} required={editingEmail} onChange={event => setSettingsEmail(event.target.value)} className={`min-w-0 flex-1 ${editingEmail ? '' : 'text-muted-foreground'}`} />
+                            {editingEmail && <Button type="button" variant="outline" className="px-3 text-destructive" disabled={busy} onClick={() => { setSettingsEmail(emailBeforeEdit.current); setEditingEmail(false); setEmailPassword('') }}>Cancel</Button>}
+                            <Button type="submit" className="w-16 px-2" disabled={busy || !settingsLoaded}>{editingEmail ? 'Save' : 'Edit'}</Button>
+                          </div>
+                        </div>
+                        {editingEmail && <div className="space-y-2"><Label htmlFor="email-current-password">Current password</Label><Input id="email-current-password" type="password" autoComplete="current-password" value={emailPassword} onChange={event => setEmailPassword(event.target.value)} required maxLength={1024} /></div>}
+                      </form>
+                    </CardContent>
                   </Card>
                   <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
                     <CardHeader className="px-0"><CardTitle>Password</CardTitle></CardHeader>
@@ -752,7 +1162,7 @@ export function App() {
                     <CardHeader className="px-0"><CardTitle>PromptPay</CardTitle></CardHeader>
                     <CardContent className="space-y-3 px-0">
                       <Label htmlFor="promptpay-enabled" className="inline-flex items-center gap-2"><input id="promptpay-enabled" type="checkbox" className="size-4 accent-primary" checked={promptpayEnabled} disabled={busy || !settingsLoaded} onChange={event => togglePromptpay(event.target.checked)} />Use PromptPay</Label>
-                      {promptpayEnabled && <form onSubmit={savePromptpay} className="max-w-[420pt] space-y-2"><Label htmlFor="promptpay-id">Phone or national ID</Label><div className="flex items-center gap-2"><Input id="promptpay-id" inputMode="numeric" value={settingsLoaded ? promptpayId : ''} readOnly={!editingPromptpay} className={`min-w-0 flex-1 ${!editingPromptpay ? 'text-muted-foreground' : ''}`} onChange={event => setPromptpayId(event.target.value)} pattern="(0[0-9]{9}|[0-9]{13})?" placeholder={!settingsLoaded ? 'Loading…' : editingPromptpay ? '10-digit phone or 13-digit ID' : 'Not set'} /><div className="flex shrink-0 items-center"><div aria-hidden={!editingPromptpay} className={`overflow-hidden transition-[width,opacity] duration-300 ease-in-out motion-reduce:transition-none ${editingPromptpay ? 'w-20 opacity-100' : 'w-0 opacity-0'}`}><div className="pr-2"><Button type="button" variant="outline" className="w-full border-destructive px-2 text-destructive hover:bg-destructive hover:text-white" disabled={busy || !editingPromptpay} tabIndex={editingPromptpay ? 0 : -1} onClick={() => { setPromptpayId(promptpayBeforeEdit.current); setEditingPromptpay(false) }}>Cancel</Button></div></div><Button type="submit" className="w-16 px-2" disabled={busy || !settingsLoaded}>{editingPromptpay ? 'Save' : 'Edit'}</Button></div></div></form>}
+                      {promptpayEnabled && <form onSubmit={savePromptpay} className="max-w-[420pt] space-y-2"><Label htmlFor="promptpay-id">Phone or national ID</Label><div className="flex items-center gap-2"><Input id="promptpay-id" inputMode="numeric" value={settingsLoaded ? promptpayId : ''} readOnly={!editingPromptpay} className={`min-w-0 flex-1 ${!editingPromptpay ? 'text-muted-foreground' : ''}`} onChange={event => setPromptpayId(event.target.value)} pattern="(0[0-9]{9}|[0-9]{13})?" placeholder={!settingsLoaded ? 'Loading…' : editingPromptpay ? '10-digit phone or 13-digit ID' : 'Not set'} /><div className="flex shrink-0 items-center"><div aria-hidden={!editingPromptpay} className={`overflow-hidden transition-[width,opacity] duration-300 ease-in-out motion-reduce:transition-none ${editingPromptpay ? 'w-20 opacity-100' : 'w-0 opacity-0'}`}><div className="pr-2"><Button type="button" variant="outline" className="w-full px-2 text-destructive hover:bg-destructive hover:text-white" disabled={busy || !editingPromptpay} tabIndex={editingPromptpay ? 0 : -1} onClick={() => { setPromptpayId(promptpayBeforeEdit.current); setEditingPromptpay(false) }}>Cancel</Button></div></div><Button type="submit" className="w-16 px-2" disabled={busy || !settingsLoaded}>{editingPromptpay ? 'Save' : 'Edit'}</Button></div></div></form>}
                     </CardContent>
                   </Card>
                   {!promptpayEnabled && settingsLoaded && <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
@@ -768,27 +1178,100 @@ export function App() {
                     <CardHeader className="px-0"><CardTitle>Language</CardTitle></CardHeader>
                     <CardContent className="px-0">
                       <DropdownMenu.Root>
-                        <DropdownMenu.Trigger asChild><Button type="button" variant="outline" aria-label={language === 'th' ? 'ภาษา: ไทย' : 'Language: English'} className="w-36 justify-between border-input text-foreground">{language === 'th' ? 'ไทย' : 'English'}<ChevronDown /></Button></DropdownMenu.Trigger>
-                        <DropdownMenu.Portal><DropdownMenu.Content align="start" sideOffset={5} className="z-70 min-w-36 rounded-md border-[0.75pt] border-border bg-background p-1 shadow-lg">
+                        <DropdownMenu.Trigger asChild><Button type="button" variant="outline" aria-label={language === 'th' ? 'ภาษา: ไทย' : 'Language: English'} className="w-36 justify-between text-foreground">{language === 'th' ? 'ไทย' : 'English'}<ChevronDown /></Button></DropdownMenu.Trigger>
+                        <DropdownMenu.Portal><DropdownMenu.Content align="start" sideOffset={5} className="z-70 min-w-36 rounded-md bg-background p-1 shadow-lg">
                           <DropdownMenu.Item onSelect={() => setLanguage('en')} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent">English</DropdownMenu.Item>
                           <DropdownMenu.Item onSelect={() => setLanguage('th')} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent">ไทย</DropdownMenu.Item>
                         </DropdownMenu.Content></DropdownMenu.Portal>
                       </DropdownMenu.Root>
                     </CardContent>
                   </Card>
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm"><CardContent className="flex flex-wrap items-center justify-between gap-3 px-0"><div><h2 className="font-semibold">Sign out</h2></div><Button type="button" variant="outline" className="border-destructive text-destructive hover:bg-destructive hover:text-white" onClick={logout}><LogOut /> Sign out</Button></CardContent></Card>
+                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm"><CardContent className="flex flex-wrap items-center justify-between gap-3 px-0"><div><h2 className="font-semibold">Sign out</h2></div><Button type="button" variant="outline" className="text-destructive hover:bg-destructive hover:text-white" onClick={logout}><LogOut /> Sign out</Button></CardContent></Card>
                 </div>
               </>}
             </section>
-            {tab === 'pos' && <Card className="h-fit gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm lg:sticky lg:top-inset">
-              <CardHeader className="mx-inset flex flex-row items-center justify-between border-b-[0.75pt] border-border px-0 py-inset"><CardTitle className="relative inline-flex items-center"><ShoppingCart className="size-5 text-primary" />{cart.length > 0 && <span className="absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-0.5 text-[8pt] font-bold leading-none text-white">{cart.reduce((sum, item) => sum + item.quantity, 0)}</span>}</CardTitle><Button variant="ghost" size="sm" onClick={() => { setCart([]); setSelectedPromotionId(null) }} disabled={!cart.length}>Clear</Button></CardHeader>
-              <AnimatedSize><CardContent className={cart.length ? "max-h-[38vh] min-h-40 space-y-1 overflow-y-auto" : "flex min-h-40 flex-col items-center justify-center"}>{cart.length ? cart.map(item => { const product = products.find(p => p.id === item.id); if (!product) return null; const img = product.image || productImages[product.name.trim().toLowerCase()]; return <div key={cartKey(item)} className="flex items-center justify-between gap-3 border-b-[0.75pt] border-border py-3"><div className="flex min-w-0 items-center gap-3">{img ? <img src={img} alt={product.name} className="size-10 shrink-0 rounded-lg border-[0.75pt] border-border object-cover" /> : <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[#edf4fc] text-primary"><Package className="size-5" /></span>}<div className="min-w-0"><p className="truncate text-sm font-semibold" translate="no">{product.name}</p><p className="text-xs text-muted-foreground">{item.addons.map(index => product.addons[index]?.name).filter(Boolean).join(', ') || 'No add-ons'}</p><p className="text-xs text-muted-foreground">{money(product.price + item.addons.reduce((total, index) => total + (product.addons[index]?.price || 0), 0))}</p></div></div><div className="flex items-center gap-1"><Button variant="outline" size="icon-xs" className="rounded-full" aria-label={`Remove one ${product.name}`} onClick={() => changeQuantity(cartKey(item), -1)}><Minus /></Button><span className="w-6 text-center text-sm font-medium">{item.quantity}</span><Button variant="outline" size="icon-xs" className="rounded-full" aria-label={`Add one ${product.name}`} onClick={() => changeQuantity(cartKey(item), 1)}><Plus /></Button></div></div> }) : <div className="flex flex-col items-center justify-center text-center"><span className="mb-3 grid size-12 place-items-center rounded-lg bg-[#f1f4f8] text-[#7b8a9b]"><ShoppingCart className="size-5" /></span><p className="text-sm font-medium">No items added yet</p><p className="mt-1 text-xs text-muted-foreground">Select a product to start this sale.</p></div>}</CardContent></AnimatedSize>
-              <AnimatedSize><CardFooter className="flex-col gap-3 py-inset"><div className="flex w-full items-center gap-3 border-t-[0.75pt] border-border pt-3"><Label className="shrink-0">Promotion</Label><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button variant="outline" disabled={!cart.length || !visiblePromotions.length} className="h-10 min-w-0 flex-1 justify-between border-input text-foreground"><span className="truncate">{selectedPromotion ? `${selectedPromotion.name} · −${money(discountAmount)}` : 'No promotion'}</span><ChevronDown className="shrink-0" /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={5} className="z-70 w-[min(250pt,calc(100vw-48pt))] rounded-md border-[0.75pt] border-border bg-background p-1 shadow-lg"><DropdownMenu.Item onSelect={() => setSelectedPromotionId(null)} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent">No promotion</DropdownMenu.Item>{visiblePromotions.map(promotion => { const available = availablePromotions.includes(promotion); const addon = effectsOf(promotion).find(effect => effect.type === 'free_addon'); return <DropdownMenu.Item key={promotion.id} disabled={!available} onSelect={() => setSelectedPromotionId(promotion.id)} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent data-[disabled]:cursor-not-allowed data-[disabled]:text-muted-foreground"><span className="block">{promotion.name} · {effectsOf(promotion).map(effectLabel).join(' + ')}</span>{!available && <span className="block text-xs">{addon ? `Add ${addon.addonName} to an eligible product to use` : 'Add an eligible product to use'}</span>}</DropdownMenu.Item> })}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div><div className="flex w-full items-center justify-between text-sm text-muted-foreground"><span>Subtotal</span><span>{money(subtotal)}</span></div>{selectedPromotion && <div className="flex w-full items-center justify-between text-sm text-primary"><span>{selectedPromotion.name}</span><span>−{money(discountAmount)}</span></div>}<div className="flex w-full items-center justify-between"><span className="text-sm font-medium text-muted-foreground">Total</span><strong className="text-2xl tracking-tight">{money(cartTotal)}</strong></div><div className="flex w-full gap-3">{activeTableId !== null && <Button className="min-w-0 flex-1" variant="outline" size="lg" disabled={busy || !tableOrderChanged} onClick={saveCurrentTable}>Update order</Button>}<Button className="min-w-0 flex-1 disabled:bg-[#e7ebf2] disabled:text-[#8c99ab] disabled:opacity-100" size="lg" disabled={!cart.length || busy} onClick={prepareCheckout}>Checkout</Button></div></CardFooter></AnimatedSize>
+            {tab === 'pos' && <Card id="checkout-basket" aria-label="Basket" className={`fixed inset-x-inset bottom-[calc(152px+env(safe-area-inset-bottom))] z-40 max-h-[calc(100dvh-232px-env(safe-area-inset-bottom))] origin-bottom gap-0 overflow-y-auto border-0 bg-background py-0 shadow-xl transition-[transform,scale,opacity,visibility] duration-250 ease-in-out motion-reduce:transition-none md:pointer-events-auto md:visible md:static md:z-auto md:h-fit md:max-h-none md:scale-y-100 md:overflow-hidden md:opacity-100 md:shadow-sm md:transition-none lg:sticky lg:top-inset ${mobileCartOpen ? 'visible scale-y-100 opacity-100' : 'pointer-events-none invisible scale-y-0 opacity-0'}`}>
+              <CardHeader className="mx-inset flex flex-row items-center justify-between border-b-[0.75pt] border-border px-0 py-inset"><CardTitle className="relative inline-flex items-center"><ShoppingCart className="size-5 text-primary-ink" />{cart.length > 0 && <span className="absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-0.5 text-[8pt] font-bold leading-none text-white">{cart.reduce((sum, item) => sum + item.quantity, 0)}</span>}</CardTitle><Button variant="ghost" size="sm" onClick={() => { setCart([]); setSelectedPromotionId(null) }} disabled={!cart.length}>Clear</Button></CardHeader>
+              <AnimatedSize><CardContent className={cart.length ? "max-h-[38vh] min-h-40 space-y-1 overflow-y-auto" : "flex min-h-40 flex-col items-center justify-center"}>{cart.length ? cart.map(item => { const product = products.find(p => p.id === item.id); if (!product) return null; const img = product.image || productImages[product.name.trim().toLowerCase()]; return <div key={cartKey(item)} className="flex items-center justify-between gap-3 border-b-[0.75pt] border-border py-3"><div className="flex min-w-0 items-center gap-3">{img ? <img src={img} alt={product.name} className="size-10 shrink-0 rounded-lg border-[0.75pt] border-border object-cover" /> : <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary-ink"><Package className="size-5" /></span>}<div className="min-w-0"><p className="truncate text-sm font-semibold" translate="no">{product.name}</p><p className="text-xs text-muted-foreground">{item.addons.map(index => product.addons[index]?.name).filter(Boolean).join(', ') || 'No add-ons'}</p><p className="text-xs text-muted-foreground">{money(product.price + item.addons.reduce((total, index) => total + (product.addons[index]?.price || 0), 0))}</p></div></div><div className="flex items-center gap-1"><Button variant="outline" size="icon-xs" className="rounded-full" aria-label={`Remove one ${product.name}`} onClick={() => changeQuantity(cartKey(item), -1)}><Minus /></Button><span className="w-6 text-center text-sm font-medium">{item.quantity}</span><Button variant="outline" size="icon-xs" className="rounded-full" aria-label={`Add one ${product.name}`} onClick={() => changeQuantity(cartKey(item), 1)}><Plus /></Button></div></div> }) : <div className="flex flex-col items-center justify-center text-center"><span className="mb-3 grid size-12 place-items-center rounded-lg bg-[#f1f4f8] text-[#7b8a9b]"><ShoppingCart className="size-5" /></span><p className="text-sm font-medium">No items added yet</p><p className="mt-1 text-xs text-muted-foreground">Select a product to start this sale.</p></div>}</CardContent></AnimatedSize>
+              <AnimatedSize><CardFooter className="flex-col gap-3 py-inset"><div className="flex w-full items-center gap-3 border-t-[0.75pt] border-border pt-3"><Label className="shrink-0">Promotion</Label><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button variant="outline" disabled={!cart.length || !visiblePromotions.length} className="h-10 min-w-0 flex-1 justify-between text-foreground"><span className="truncate">{selectedPromotion ? `${selectedPromotion.name} · −${money(discountAmount)}` : 'No promotion'}</span><ChevronDown className="shrink-0" /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={5} className="z-70 w-[min(250pt,calc(100vw-48pt))] rounded-md bg-background p-1 shadow-lg"><DropdownMenu.Item onSelect={() => setSelectedPromotionId(null)} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent">No promotion</DropdownMenu.Item>{visiblePromotions.map(promotion => { const available = availablePromotions.includes(promotion); const addon = effectsOf(promotion).find(effect => effect.type === 'free_addon'); return <DropdownMenu.Item key={promotion.id} disabled={!available} onSelect={() => setSelectedPromotionId(promotion.id)} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent data-[disabled]:cursor-not-allowed data-[disabled]:text-muted-foreground"><span className="block">{promotion.name} · {effectsOf(promotion).map(effectLabel).join(' + ')}</span>{promotion.usageLimit != null && <span className="block text-xs">{Math.max(0, promotion.usageLimit - (promotion.usedCount || 0))} <span>remaining</span></span>}{!available && <span className="block text-xs">{promotion.usageLimit != null && (promotion.usedCount || 0) >= promotion.usageLimit ? 'No uses remaining' : effectsOf(promotion).some(effect => effect.type === 'buy_two_get_one') ? 'Add at least 3 eligible items to use' : addon ? `Add ${addon.addonName} to an eligible product to use` : 'Add an eligible product to use'}</span>}</DropdownMenu.Item> })}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div><div className="flex w-full items-center justify-between text-sm text-muted-foreground"><span>Subtotal</span><span>{money(subtotal)}</span></div>{selectedPromotion && <div className="flex w-full items-center justify-between text-sm text-primary-ink"><span>{selectedPromotion.name}</span><span>−{money(discountAmount)}</span></div>}<div className="flex w-full items-center justify-between"><span className="text-sm font-medium text-muted-foreground">Total</span><strong className="text-2xl tracking-tight">{money(cartTotal)}</strong></div><div className="flex w-full gap-3">{activeTableId !== null && <Button className="min-w-0 flex-1" variant="outline" size="lg" disabled={busy || !tableOrderChanged} onClick={saveCurrentTable}>Update order</Button>}<Button className="hidden min-w-0 flex-1 md:inline-flex disabled:bg-[#e7ebf2] disabled:text-[#8c99ab] disabled:opacity-100" size="lg" disabled={!cart.length || busy} onClick={prepareCheckout}>Checkout</Button></div></CardFooter></AnimatedSize>
             </Card>}
           </div>
         </div>
       </SidebarInset>
+      {tab === 'pos' && <div aria-label="Mobile checkout"
+        onPointerDown={event => {
+          if (event.button !== 0 || (event.target as HTMLElement).closest('[data-slot="button"]')) return
+          checkoutDragStart.current = { x: event.clientX, y: event.clientY, moved: false }
+          setCheckoutDrag({ x: 0, y: 0, active: true })
+          const captureTarget = (event.target as HTMLElement).closest('button') || event.currentTarget
+          captureTarget.setPointerCapture(event.pointerId)
+        }}
+        onPointerMove={event => {
+          if (!checkoutDrag.active) return
+          const x = event.clientX - checkoutDragStart.current.x
+          const y = event.clientY - checkoutDragStart.current.y
+          if (Math.hypot(x, y) > 5) checkoutDragStart.current.moved = true
+          setCheckoutDrag({ x: 12 * Math.tanh(x / 50), y: 8 * Math.tanh(y / 50), active: true })
+        }}
+        onPointerUp={finishCheckoutDrag}
+        onPointerCancel={finishCheckoutDrag}
+        onLostPointerCapture={finishCheckoutDrag}
+        style={{ transform: `translate(${checkoutDrag.x}px, ${checkoutDrag.y}px)` }}
+        className={`fixed inset-x-inset bottom-[calc(76px+env(safe-area-inset-bottom))] z-40 flex h-16 touch-none select-none items-center gap-3 rounded-2xl border border-border bg-background px-3 shadow-lg motion-reduce:transition-none md:hidden ${checkoutDrag.active ? '' : 'transition-transform duration-500 ease-[cubic-bezier(0.34,1.56,0.64,1)]'}`}>
+        <button type="button" aria-label={mobileCartOpen ? 'Close basket' : 'Open basket'} aria-expanded={mobileCartOpen} aria-controls="checkout-basket" onClick={event => {
+          if (checkoutDragStart.current.moved && event.detail !== 0) { checkoutDragStart.current.moved = false; return }
+          setMobileCartOpen(open => !open)
+        }} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary">
+          <span className="relative grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary-ink">
+            <ShoppingCart className="size-5" />
+            {cart.length > 0 && <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-center text-[8pt] font-semibold text-primary-foreground">{cart.reduce((sum, item) => sum + item.quantity, 0)}</span>}
+          </span>
+          <span className="min-w-0"><span className="block text-xs text-muted-foreground">Total</span><strong className="block truncate text-base">{money(cartTotal)}</strong></span>
+          <ChevronDown className={`ml-auto size-4 shrink-0 text-muted-foreground transition-transform ${mobileCartOpen ? '' : 'rotate-180'}`} />
+        </button>
+        <Button disabled={!cart.length || busy} onClick={prepareCheckout}>Checkout</Button>
+      </div>}
+      <nav aria-label="Mobile navigation" className="fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-background px-2 pb-[env(safe-area-inset-bottom)] md:hidden">
+        <span aria-hidden="true" className="pointer-events-none absolute top-[9px] h-7 w-12 transition-[left] duration-250 ease-in-out motion-reduce:transition-none" style={{ left: `calc(8px + (100% - 16px) * ${(mobileActiveIndex + 0.5) / (mobileNavigationItems.length + 1)} - 24px)` }}>
+          <span className="block size-full rounded-full bg-primary/10" />
+        </span>
+        {mobileNavigationItems.map(({ key, label, icon: Icon }) => (
+          <button key={key} type="button" aria-current={tab === key ? 'page' : undefined} onClick={() => selectTab(key)} className={`relative flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg text-[8pt] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary ${tab === key ? 'text-primary-ink' : 'text-muted-foreground hover:text-primary-ink'}`}>
+            <span className="flex h-7 w-12 items-center justify-center"><Icon className="size-5" aria-hidden="true" /></span>
+            <span>{label}</span>
+          </button>
+        ))}
+        <SidebarTrigger aria-label="More navigation" className={`relative h-16 min-w-0 flex-1 flex-col gap-1 rounded-lg p-0 text-[8pt] hover:bg-transparent ${['stock', 'dashboard', 'overview', 'settings'].includes(tab) ? 'text-primary-ink' : 'text-muted-foreground'}`}>
+          <span className="flex h-7 w-12 items-center justify-center"><Ellipsis className="size-5" aria-hidden="true" /></span>
+          <span>More</span>
+        </SidebarTrigger>
+      </nav>
 
+      <Dialog open={saleEdit !== null} onOpenChange={open => { if (!open && !busy) setSaleEdit(null) }}>
+        {saleEdit && <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit sale #{saleEdit.sale.id}</DialogTitle>
+            <DialogDescription>{money(saleEdit.sale.total)} · {new Date(saleEdit.sale.date).toLocaleString(language === 'th' ? 'th-TH' : 'en-GB')}</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={saveSaleEdit}>
+            <div className="space-y-2">
+              <Label htmlFor="sale-edit-payment">Payment method</Label>
+              <Select id="sale-edit-payment" disabled={saleEdit.voidSale || busy} value={saleEdit.payment} onChange={event => setSaleEdit({ ...saleEdit, payment: event.target.value })}>
+                {Array.from(new Set([saleEdit.sale.payment, 'cash', 'promptpay', ...manualPayments.map(name => `manual:${name}`)])).map(method => <option key={method} value={method}>{paymentLabel(method)}</option>)}
+              </Select>
+            </div>
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" disabled={busy} checked={saleEdit.voidSale} onChange={event => setSaleEdit({ ...saleEdit, voidSale: event.target.checked })} />
+              Void this sale
+            </label>
+            {saleEdit.voidSale && <p className="text-sm text-muted-foreground">Voiding removes this sale from totals. Stock and payments must be reconciled separately.</p>}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setSaleEdit(null)}>Cancel</Button>
+              <Button variant={saleEdit.voidSale ? 'destructive' : 'default'} disabled={busy || (!saleEdit.voidSale && saleEdit.payment === saleEdit.sale.payment)}>{saleEdit.voidSale ? 'Void sale' : 'Save changes'}</Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>}
+      </Dialog>
       <Dialog open={!!selectingProduct} onOpenChange={open => { if (!open) setSelectingProduct(null) }}>
         <DialogContent><DialogHeader><DialogTitle>{selectingProduct?.name}</DialogTitle><DialogDescription>Choose any add-ons for this item.</DialogDescription></DialogHeader>
           <div className="space-y-2">{selectingProduct?.addons.map((addon, index) => <label key={index} className="flex cursor-pointer items-center justify-between rounded-lg border-[0.75pt] border-input p-3"><span className="flex items-center gap-3"><input type="checkbox" checked={selectedAddons.includes(index)} onChange={() => setSelectedAddons(current => current.includes(index) ? current.filter(value => value !== index) : [...current, index])} />{addon.name}</span><span>{money(addon.price)}</span></label>)}</div>
@@ -796,38 +1279,42 @@ export function App() {
         </DialogContent>
       </Dialog>
       <Dialog open={productDialog} onOpenChange={setProductDialog}>
-        <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-24pt)] grid-cols-[minmax(0,1fr)] gap-inset overflow-y-auto border-0 shadow-xl sm:max-w-[330pt]">
+        <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-24pt)] grid-cols-[minmax(0,1fr)] gap-inset overflow-y-auto shadow-xl sm:max-w-[330pt]">
           <DialogHeader className="pr-8"><DialogTitle className="text-xl">{editingId ? 'Edit product' : 'Add product'}</DialogTitle></DialogHeader>
           <form onSubmit={saveProduct} className="min-w-0 space-y-5">
             <div className="space-y-2"><Label htmlFor="product-name" className="gap-1">Product name</Label><Input className="h-10" id="product-name" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} required maxLength={120} /></div>
-            <div className="space-y-2"><Label htmlFor="product-category">Category <span className="text-muted-foreground">(optional)</span></Label><Input className="h-10" id="product-category" placeholder="e.g. Drinks" value={form.category} maxLength={60} onChange={event => setForm({ ...form, category: event.target.value })} />{suggestedCategories.length > 0 && <div className="space-y-2"><p className="text-xs text-muted-foreground">Existing categories</p><div className="flex flex-wrap gap-2">{suggestedCategories.map(category => <Button key={category} type="button" size="sm" variant="outline" className="max-w-full border-input" onClick={() => setForm(current => ({ ...current, category }))}><span className="truncate" translate="no">{category}</span></Button>)}</div></div>}</div>
+            <div className="space-y-2"><Label htmlFor="product-category">Category <span className="text-muted-foreground">(optional)</span></Label><Input className="h-10" id="product-category" placeholder="e.g. Drinks" value={form.category} maxLength={60} onChange={event => setForm({ ...form, category: event.target.value })} />{suggestedCategories.length > 0 && <div className="space-y-2"><p className="text-xs text-muted-foreground">Existing categories</p><div className="flex flex-wrap gap-2">{suggestedCategories.map(category => <Button key={category} type="button" size="sm" variant="outline" className="max-w-full" onClick={() => setForm(current => ({ ...current, category }))}><span className="truncate" translate="no">{category}</span></Button>)}</div></div>}</div>
             <div className="space-y-2"><Label htmlFor="product-price" className="gap-1">Price</Label><Input className="h-10" id="product-price" type="number" min="0" step="0.01" value={form.price} onChange={event => setForm({ ...form, price: event.target.value })} required /></div>
-            <div className="space-y-2"><Label htmlFor="product-priority">Priority <span className="text-muted-foreground">(optional)</span></Label><div className="relative"><select id="product-priority" className="h-10 w-full appearance-none rounded-md border-[0.75pt] border-input bg-background pl-3 pr-10 text-sm shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[2.25pt] focus-visible:ring-ring/50" value={form.priority} onChange={event => setForm({ ...form, priority: event.target.value as Priority })}><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select><ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2" /></div><p className="text-xs text-muted-foreground">High items appear first at checkout.</p></div>
+            <div className="space-y-2"><Label htmlFor="product-priority">Priority <span className="text-muted-foreground">(optional)</span></Label><Select id="product-priority" className="h-10 border border-input shadow-none" value={form.priority} onChange={event => setForm({ ...form, priority: event.target.value as Priority })}><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></Select></div>
             <RecipeEditor stock={stock} recipe={form.recipe} onChange={recipe => setForm(current => ({ ...current, recipe }))} />
-            <div className="space-y-3"><div className="flex items-center justify-between"><Label>Add-ons <span className="text-muted-foreground">(optional)</span></Label><Button type="button" variant="outline" size="sm" onClick={() => setForm({ ...form, addons: [...form.addons, { name: '', price: '' }] })} disabled={form.addons.length >= 20}><Plus /> Add add-on</Button></div>
-              {form.addons.map((addon, index) => <div key={index} className="grid min-w-0 grid-cols-[minmax(0,1fr)_72pt_24pt] items-center gap-2"><Input aria-label={`Add-on ${index + 1} name`} placeholder="Cream cheese" value={addon.name} maxLength={80} required onChange={event => setForm({ ...form, addons: form.addons.map((value, i) => i === index ? { ...value, name: event.target.value } : value) })} /><Input aria-label={`Add-on ${index + 1} price in baht`} type="number" min="0" step="0.01" placeholder="฿10" value={addon.price} required onChange={event => setForm({ ...form, addons: form.addons.map((value, i) => i === index ? { ...value, price: event.target.value } : value) })} /><Button type="button" variant="ghost" size="icon" className="size-6 text-destructive" aria-label={`Remove add-on ${index + 1}`} onClick={() => setForm({ ...form, addons: form.addons.filter((_, i) => i !== index) })}><X /></Button></div>)}
+            <div className="space-y-3"><div className="flex items-center justify-between"><Label>Add-ons <span className="text-muted-foreground">(optional)</span></Label><Button type="button" variant="outline" size="sm" onClick={() => setForm({ ...form, addons: [...form.addons, { name: '', price: '', recipe: [] }] })} disabled={form.addons.length >= 20 || !addonStock.length} title={!addonStock.length ? 'Set a stock item category to Add-on first.' : undefined} aria-label="Add add-on"><Plus />Add</Button></div>
+              {!addonStock.length && <p className="text-sm text-muted-foreground">Set a stock item category to Add-on first.</p>}
+              {form.addons.map((addon, index) => <StockAddonEditor key={index} addon={addon} stock={addonStock} index={index}
+                onChange={updated => setForm(current => ({ ...current, addons: current.addons.map((value, i) => i === index ? updated : value) }))}
+                onRemove={() => setForm(current => ({ ...current, addons: current.addons.filter((_, i) => i !== index) }))}
+              />)}
             </div>
-            <div className="space-y-2">
+            <div className="space-y-2 pt-1.5">
               <div className="flex items-center justify-between"><Label htmlFor="product-image">Picture <span className="text-muted-foreground">(optional)</span></Label>{form.image && <button type="button" className="text-xs leading-none font-medium text-destructive hover:underline" onClick={() => setForm({ ...form, image: '', imageName: '' })}>Remove</button>}</div>
               <div className="flex items-center gap-2">
-                {form.image ? <img src={form.image} alt="Preview" className="size-10 shrink-0 rounded-lg border-[0.75pt] border-border object-cover" /> : <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-[#edf4fc] text-primary"><Package className="size-5" /></span>}
+                {form.image ? <img src={form.image} alt="Preview" className="size-10 shrink-0 rounded-lg border-[0.75pt] border-border object-cover" /> : <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary-ink"><Package className="size-5" /></span>}
                 <label htmlFor="product-image" className="flex h-10 min-w-0 flex-1 cursor-pointer items-center justify-between gap-2.5 rounded-md border-[0.75pt] border-input bg-transparent p-[4pt] pl-3 text-sm shadow-xs has-[:focus-visible]:border-ring has-[:focus-visible]:ring-[2.25pt] has-[:focus-visible]:ring-ring/50">
                   <input id="product-image" type="file" accept="image/*" className="sr-only" onChange={event => { selectImage(event.target.files?.[0]); event.target.value = '' }} />
                   <span className="truncate text-muted-foreground">{form.imageName || 'No file chosen'}</span>
-                  <span className="flex h-full shrink-0 items-center justify-center rounded-[4pt] bg-secondary px-3 text-sm font-medium text-primary">Choose File</span>
+                  <span className="flex h-full shrink-0 items-center justify-center rounded-[4pt] bg-secondary px-3 text-sm font-medium text-primary-ink">Choose File</span>
                 </label>
               </div>
             </div>
+            {productError && <p role="alert" className="text-sm text-destructive">{productError}</p>}
             <DialogFooter className="pt-1"><Button size="lg" type="submit" disabled={busy}>{editingId ? 'Save changes' : 'Add product'}</Button></DialogFooter>
           </form>
         </DialogContent>
       </Dialog>
 
       <AlertDialog open={deletingId !== null} onOpenChange={open => { if (!open) setDeletingId(null) }}>
-        <AlertDialogContent aria-describedby={undefined} className="gap-inset border-0 shadow-xl sm:max-w-[330pt]">
+        <AlertDialogContent aria-describedby={undefined} className="gap-inset shadow-xl sm:max-w-[330pt]">
           <AlertDialogHeader className="gap-2 text-left sm:place-items-start">
             <AlertDialogTitle className="text-xl">Remove product?</AlertDialogTitle>
-            {productError && <p role="alert" className="text-sm text-destructive">{productError}</p>}
           </AlertDialogHeader>
           <AlertDialogFooter className="pt-1">
             <AlertDialogCancel size="lg">Cancel</AlertDialogCancel>
@@ -837,20 +1324,20 @@ export function App() {
       </AlertDialog>
 
       <AlertDialog open={deletingPromotionId !== null} onOpenChange={open => { if (!open) setDeletingPromotionId(null) }}>
-        <AlertDialogContent aria-describedby={undefined} className="gap-inset border-0 shadow-xl sm:max-w-[330pt]"><AlertDialogHeader className="gap-2 text-left sm:place-items-start"><AlertDialogTitle className="text-xl">Remove promotion?</AlertDialogTitle></AlertDialogHeader><AlertDialogFooter className="pt-1"><AlertDialogCancel size="lg">Cancel</AlertDialogCancel><AlertDialogAction variant="destructive" size="lg" onClick={deletePromotion}>Remove</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+        <AlertDialogContent aria-describedby={undefined} className="gap-inset shadow-xl sm:max-w-[330pt]"><AlertDialogHeader className="gap-2 text-left sm:place-items-start"><AlertDialogTitle className="text-xl">Remove promotion?</AlertDialogTitle></AlertDialogHeader><AlertDialogFooter className="pt-1"><AlertDialogCancel size="lg">Cancel</AlertDialogCancel><AlertDialogAction variant="destructive" size="lg" onClick={deletePromotion}>Remove</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
       </AlertDialog>
 
       <Dialog open={checkout} onOpenChange={setCheckout}>
-        <DialogContent className="max-h-[calc(100dvh-32px)] gap-inset overflow-y-auto border-0 shadow-xl sm:max-w-[330pt]">
+        <DialogContent className="max-h-[calc(100dvh-32px)] gap-inset overflow-y-auto shadow-xl sm:max-w-[330pt]">
           <DialogHeader className="pr-8"><DialogTitle className="text-xl">Checkout</DialogTitle><DialogDescription>Total: {money(cartTotal)}</DialogDescription></DialogHeader>
           <RadioGroup value={payment} onValueChange={value => setPayment(value as Payment)} className="grid grid-cols-2 gap-2">
-            {(promptpayEnabled ? ['cash', 'promptpay'] : ['cash', ...manualPayments.map(name => `manual:${name}`)]).map(method => <Label key={method} htmlFor={`payment-${method}`} className="flex items-center gap-2 rounded-xl border-[0.75pt] border-input p-3 transition-colors has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/5"><RadioGroupItem value={method} id={`payment-${method}`} disabled={method === 'promptpay' && (cartTotal === 0 || !promptpayConfigured)} /><span translate={method.startsWith('manual:') ? 'no' : undefined}>{paymentLabel(method)}</span></Label>)}
+            {(promptpayEnabled ? ['cash', 'promptpay'] : ['cash', ...manualPayments.map(name => `manual:${name}`)]).map(method => <Label key={method} htmlFor={`payment-${method}`} className="flex items-center gap-2 rounded-xl p-3 shadow-sm transition-colors has-[[data-state=checked]]:bg-primary/5"><RadioGroupItem value={method} id={`payment-${method}`} disabled={method === 'promptpay' && (cartTotal === 0 || !promptpayConfigured)} /><span translate={method.startsWith('manual:') ? 'no' : undefined}>{paymentLabel(method)}</span></Label>)}
           </RadioGroup>
           <AnimatedSize>{payment === 'cash' ? <div className="space-y-3">
             <div className="flex items-center justify-between"><Label htmlFor="received">Amount received</Label><Button variant="ghost" size="sm" className="h-7 text-muted-foreground" disabled={!received || busy} onClick={() => setReceived('')}>Clear</Button></div>
             <Input className="h-20 rounded-xl border-0 bg-muted/50 px-4 text-right text-4xl font-semibold tracking-tight shadow-none focus-visible:ring-inset md:text-4xl" id="received" type="text" inputMode="none" readOnly value={received} placeholder="0.00" disabled={busy} onKeyDown={event => { if (!event.ctrlKey && !event.metaKey && (/^[0-9.]$/.test(event.key) || event.key === 'Backspace' || event.key === 'Delete')) { event.preventDefault(); setReceived(value => cashKeyValue(value, event.key)) } }} />
-            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Cash amount number pad">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'Backspace'].map(key => <Button key={key} type="button" variant="outline" className="h-14 rounded-xl border-0 bg-muted/60 text-2xl font-medium text-foreground shadow-none transition-colors hover:bg-accent hover:text-primary active:bg-primary/15" disabled={busy} aria-label={key === 'Backspace' ? 'Delete last digit' : key === '.' ? 'Decimal point' : key} onClick={() => setReceived(value => cashKeyValue(value, key))}>{key === 'Backspace' ? <Delete className="size-5" /> : key}</Button>)}</div>
-            <div className="flex items-center justify-between px-1 py-2 text-sm"><span className="text-muted-foreground">Change</span><strong className={toCents(received) >= cartTotal ? 'text-primary' : 'text-muted-foreground'}>{toCents(received) >= cartTotal ? money(toCents(received) - cartTotal) : 'Insufficient'}</strong></div>
+            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Cash amount number pad">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'Backspace'].map(key => <Button key={key} type="button" variant="outline" className="h-14 rounded-xl bg-muted/60 text-2xl font-medium text-foreground shadow-none transition-colors hover:bg-accent hover:text-primary-ink active:bg-primary/15" disabled={busy} aria-label={key === 'Backspace' ? 'Delete last digit' : key === '.' ? 'Decimal point' : key} onClick={() => setReceived(value => cashKeyValue(value, key))}>{key === 'Backspace' ? <Delete className="size-5" /> : key}</Button>)}</div>
+            <div className="flex items-center justify-between px-1 py-2 text-sm"><span className="text-muted-foreground">Change</span><strong className={toCents(received) >= cartTotal ? 'text-primary-ink' : 'text-muted-foreground'}>{toCents(received) >= cartTotal ? money(toCents(received) - cartTotal) : 'Insufficient'}</strong></div>
           </div> : payment === 'promptpay' ? <div className="flex flex-col items-center gap-3 text-center"><div className="relative size-60">{promptpayQr && <img src={promptpayQr} alt={`PromptPay QR code for ${money(cartTotal)}`} width={240} height={240} className={`size-60 ${qrImageLoaded ? '' : 'opacity-0'}`} onLoad={() => setQrImageLoaded(true)} onError={() => setQrError('Could not display QR code')} />}{qrError ? <p className="absolute inset-0 grid place-items-center text-sm text-destructive">{qrError}</p> : !qrImageLoaded && <><Skeleton className="absolute inset-0 size-60" /><span className="sr-only" role="status">Generating QR code</span></>}</div><p className="text-sm text-muted-foreground">Confirm payment in your bank app before recording the sale.</p></div> : <p className="rounded-xl bg-muted/50 p-3 text-sm text-muted-foreground">Confirm payment before recording the sale.</p>}</AnimatedSize>
           <DialogFooter className="pt-1"><Button className="w-full rounded-xl" size="lg" disabled={busy || !cart.length || (selectedPromotionId !== null && !selectedPromotion) || (payment === 'promptpay' && (!promptpayQr || !qrImageLoaded || !!qrError))} onClick={completeSale}>Record sale</Button></DialogFooter>
         </DialogContent>
@@ -875,9 +1362,9 @@ function SalesChart({ data, title }: { data: { day: string; total: number; bills
     <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground"><span>{title}</span><span>Sales (฿)</span></div>
     <svg viewBox="0 0 700 230" role="img" aria-label={`${title} from ${data[0]?.day} to ${data.at(-1)?.day}`} className="h-auto w-full max-w-[600pt]">
       {[0, 0.5, 1].map(tick => <g key={tick}><line x1="48" x2="652" y1={190 - tick * 145} y2={190 - tick * 145} stroke="#e8e8ec" strokeWidth="1" /><text x="665" y={194 - tick * 145} fill="#6e6e73" fontSize="12">{compact(maximum * tick)}</text></g>)}
-      {points.length > 1 && <polyline points={points.map(point => `${point.x},${point.y}`).join(' ')} fill="none" stroke="#0047ab" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />}
+      {points.length > 1 && <polyline points={points.map(point => `${point.x},${point.y}`).join(' ')} fill="none" stroke="var(--primary)" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />}
       {points.map((point, index) => <g key={point.day}>
-        {(points.length <= 31 || index === 0 || index === points.length - 1 || hovered === index) && <circle cx={point.x} cy={point.y} r="4" fill="#0047ab" />}
+        {(points.length <= 31 || index === 0 || index === points.length - 1 || hovered === index) && <circle cx={point.x} cy={point.y} r="4" fill="var(--primary)" />}
         <circle cx={point.x} cy={point.y} r="11" fill="transparent" className="cursor-pointer" tabIndex={0} aria-label={`${point.day}: sales ${money(point.total)}, ${point.bills} bills, average basket ${money(point.bills ? Math.round(point.total / point.bills) : 0)}`} onPointerEnter={() => setHovered(index)} onPointerLeave={() => setHovered(null)} onFocus={() => setHovered(index)} onBlur={() => setHovered(null)} onClick={() => setHovered(index)} />
       </g>)}
       <text x="48" y="220" fill="#6e6e73" fontSize="12">{data[0]?.day}</text>

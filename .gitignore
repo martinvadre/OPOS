@@ -10,3 +10,7 @@ dist/
 .vercel
 .env*
 .DS_Store
+
+.opos-preview/
+
+opos-registers.json*

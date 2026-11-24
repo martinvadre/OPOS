@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from 'react'
-import { ChevronDown, Clock3, Plus, RefreshCw, RotateCw, SquarePen, Trash2, UsersRound } from 'lucide-react'
+import { Plus, RefreshCw, RotateCw, SquarePen, Trash2 } from 'lucide-react'
+import * as Popover from '@radix-ui/react-popover'
 import { DiningTableIcon } from '@/table-icon'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 
 export type TableGrid = { columns: number; rows: number }
@@ -16,6 +18,7 @@ const chairSides = ['Top', 'Right', 'Bottom', 'Left'] as const
 const defaultChairs: Record<TableSize, number[]> = { M: [2, 0, 2, 0], '2M': [4, 0, 4, 0], L: [3, 0, 3, 0] }
 export type DiningTable = { id: number; name: string; seats: number; guests: number; openedAt: string | null; order: TableItem[]; version: number; position: number; rotation?: 0 | 90; size?: TableSize; chairLayout?: number[]; combinedTableIds?: number[] }
 type Props = {
+  registerMode?: boolean
   tables: DiningTable[]
   grid: TableGrid
   request: <T>(route: string, method?: string, payload?: unknown) => Promise<T>
@@ -64,14 +67,14 @@ function TableShape({ name, seats, size, chairLayout, rotation, occupied }: Pick
     {chairs(right, 'right')}
     {chairs(bottom, 'bottom')}
     {chairs(left, 'left')}
-    <span className={`${shape} relative col-start-2 row-start-2 grid place-items-center rounded-lg border ${occupied ? 'border-primary/35 bg-primary/10 text-primary' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
+    <span className={`${shape} relative col-start-2 row-start-2 grid place-items-center rounded-lg border ${occupied ? 'border-primary/35 bg-primary/10 text-primary-ink' : 'border-slate-200 bg-slate-50 text-slate-600'}`}>
       {actualSize === '2M' && <span aria-hidden="true" className={`absolute border-current opacity-25 ${vertical ? 'inset-x-0 top-1/2 border-t' : 'inset-y-0 left-1/2 border-l'}`} />}
       <span className="relative line-clamp-2 max-w-full wrap-anywhere px-2 text-center text-sm font-semibold" translate="no" title={name}>{name}</span>
     </span>
   </span>
 }
 
-export function TablesPage({ tables, grid, request, refresh, openOrder, canOpenOrder, transferOrder, onGuestUpdated, itemName, lineTotal, onError }: Props) {
+export function TablesPage({ registerMode = false, tables, grid, request, refresh, openOrder, canOpenOrder, transferOrder, onGuestUpdated, itemName, lineTotal, onError }: Props) {
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [dialog, setDialog] = useState(false)
   const [editing, setEditing] = useState<DiningTable | null>(null)
@@ -90,6 +93,7 @@ export function TablesPage({ tables, grid, request, refresh, openOrder, canOpenO
   const [chairLayout, setChairLayout] = useState<number[]>(defaultChairs.M)
   const seats = chairLayout.reduce((sum, count) => sum + count, 0)
   const [guests, setGuests] = useState('1')
+  const [editingGuests, setEditingGuests] = useState(false)
   const [removing, setRemoving] = useState<DiningTable | null>(null)
   const [busy, setBusy] = useState(false)
   const [dialogError, setDialogError] = useState('')
@@ -123,6 +127,7 @@ export function TablesPage({ tables, grid, request, refresh, openOrder, canOpenO
   }
   function selectTable(table: DiningTable) {
     const anchor = anchorFor(table)
+    setEditingGuests(false)
     setSelectedId(anchor.id)
     setGuests(String(anchor.guests || 1))
   }
@@ -163,7 +168,10 @@ export function TablesPage({ tables, grid, request, refresh, openOrder, canOpenO
       const table = await request<DiningTable>(`tables/${selected.id}`, 'PATCH', { action, guests: Number(guests), version: selected.version })
       await refresh()
       if (action === 'open') openOrder(table)
-      if (action === 'guests') onGuestUpdated(table, selected.version)
+      if (action === 'guests') {
+        onGuestUpdated(table, selected.version)
+        setEditingGuests(false)
+      }
       if (action === 'close') setGuests('1')
     } catch (cause) { onError(cause); await refresh().catch(() => {}) } finally { setBusy(false) }
   }
@@ -197,7 +205,7 @@ export function TablesPage({ tables, grid, request, refresh, openOrder, canOpenO
           if (!table) {
             return setup && canAdd
               ? <button key={position} type="button" disabled={busy} aria-label={`Add table at row ${Math.floor(position / columns) + 1}, column ${position % columns + 1}`}
-                  className="grid min-h-40 place-items-center rounded-xl border border-dashed border-input text-muted-foreground hover:bg-muted"
+                  className="grid min-h-40 place-items-center rounded-xl text-muted-foreground hover:bg-muted shadow-sm"
                   onClick={() => editTable(null, position)}><Plus className="size-4" /></button>
               : <span key={position} aria-hidden="true" className="min-h-40" />
           }
@@ -211,7 +219,7 @@ export function TablesPage({ tables, grid, request, refresh, openOrder, canOpenO
             aria-pressed={setup ? undefined : selected}
             disabled={setup && (busy || combined)}
             onClick={() => setup ? editTable(table) : selectTable(table)}
-            className={`flex min-h-40 min-w-0 flex-col items-center justify-center gap-1 rounded-xl border p-1 text-center disabled:opacity-60 ${selected ? 'border-primary bg-primary/5' : setup ? 'border-border hover:bg-muted' : 'border-transparent hover:bg-muted'}`}>
+            className={`flex min-h-40 min-w-0 flex-col items-center justify-center gap-1 rounded-xl p-1 text-center disabled:opacity-60 ${selected ? 'bg-primary/10 shadow-md' : setup ? 'shadow-sm hover:bg-muted' : 'hover:bg-muted'}`}>
             <TableShape name={table.name} seats={table.seats} size={table.size} chairLayout={table.chairLayout} rotation={table.rotation} occupied={occupied} />
             <span className="text-xs text-muted-foreground">{status}</span>
           </button>
@@ -221,26 +229,58 @@ export function TablesPage({ tables, grid, request, refresh, openOrder, canOpenO
   }
 
   return <>
-    <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center justify-between gap-3"><h1 className="text-[21pt] font-bold leading-tight tracking-tight">Tables</h1><div className="flex items-center gap-2"><Button variant="outline" size="icon" className="size-[calc(var(--radius-card)*2)] rounded-full border-input [&_svg]:size-5" aria-label="Refresh tables" disabled={busy} onClick={async () => { setBusy(true); try { await refresh() } catch (cause) { onError(cause) } finally { setBusy(false) } }}><RefreshCw /></Button><Button className="h-[calc(var(--radius-card)*2)] rounded-full has-[>svg]:px-inset" onClick={() => { setDialogError(''); setShowForm(false); setEditingGrid(false); setDialog(true) }}><SquarePen />Table setup</Button></div></div>
+    <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center justify-between gap-3"><h1 className="text-[21pt] font-bold leading-tight tracking-tight">Tables</h1><div className="flex items-center gap-2"><Button variant="outline" size="icon" className="size-[calc(var(--radius-card)*2)] rounded-full border-0 shadow-sm [&_svg]:size-5" aria-label="Refresh tables" disabled={busy} onClick={async () => { setBusy(true); try { await refresh() } catch (cause) { onError(cause) } finally { setBusy(false) } }}><RefreshCw /></Button>{!registerMode && <Button className="h-[calc(var(--radius-card)*2)] rounded-full has-[>svg]:px-inset" onClick={() => { setDialogError(''); setShowForm(false); setEditingGrid(false); setDialog(true) }}><SquarePen />Table setup</Button>}</div></div>
     <div className="mb-inset flex items-center gap-4 text-sm"><span className="inline-flex items-center gap-2"><span className="size-2 rounded-full bg-slate-400" />Available {tables.length - occupied}</span><span className="inline-flex items-center gap-2"><span className="size-2 rounded-full bg-primary" />Occupied {occupied}</span></div>
     <div className="grid items-start gap-inset xl:grid-cols-[minmax(0,1fr)_255pt]">
-      <Card className="gap-0 border-0 bg-background p-inset shadow-sm"><CardContent className="px-0">{tables.length ? renderFloor(false) : <div className="flex min-h-48 flex-col items-center justify-center gap-3"><DiningTableIcon className="size-8 text-primary" /><h2 className="font-semibold">No tables yet</h2></div>}</CardContent></Card>
+      <Card className="gap-0 border-0 bg-background p-inset shadow-sm"><CardContent className="px-0">{tables.length ? renderFloor(false) : <div className="flex min-h-48 flex-col items-center justify-center gap-3"><DiningTableIcon className="size-8 text-primary-ink" /><h2 className="font-semibold">No tables yet</h2></div>}</CardContent></Card>
       <Card className="gap-inset border-0 bg-background p-inset shadow-sm">{selected ? <>
-        <CardHeader className="px-0"><CardTitle translate="no">{[selected, ...tables.filter(table => selected.combinedTableIds?.includes(table.id))].map(table => table.name).join(' + ')}</CardTitle></CardHeader>
-        <CardContent className="space-y-inset px-0"><div className="flex flex-wrap gap-4 text-sm text-muted-foreground"><span className="inline-flex items-center gap-2"><UsersRound className="size-4" />{selected.openedAt ? `${selected.guests} guests · ` : ''}{selectedCapacity} seats</span>{selected.openedAt && <span className="inline-flex items-center gap-2"><Clock3 className="size-4" />{new Date(selected.openedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}</div>
-          {selected.openedAt ? <><div className="space-y-2"><Label htmlFor="occupied-table-guests">Guests</Label><div className="flex gap-2"><Input id="occupied-table-guests" type="number" min="1" max={selectedCapacity} value={guests} onChange={event => setGuests(event.target.value)} /><Button variant="outline" className="border-input" disabled={busy || Number(guests) === selected.guests || !validGuests} onClick={() => visit('guests')}>Save</Button></div></div><div className="space-y-3 border-y-[0.75pt] border-border py-inset">{selected.order.length ? selected.order.map((item, index) => <div key={index} className="flex justify-between gap-3 text-sm"><span>{item.quantity} × {itemName(item.id)}</span><span className="shrink-0">{money(lineTotal(item))}</span></div>) : <p className="text-sm text-muted-foreground">No items yet</p>}</div><div className="flex items-center justify-between"><span className="text-sm text-muted-foreground">Total</span><strong className="text-xl">{money(selectedTotal)}</strong></div>
+        <CardHeader className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 px-0">
+          <CardTitle translate="no">{[selected, ...tables.filter(table => selected.combinedTableIds?.includes(table.id))].map(table => table.name).join(' + ')}</CardTitle>
+          {selected.openedAt && <div className="ml-auto inline-flex items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
+            <time dateTime={selected.openedAt}>{new Date(selected.openedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</time>
+            <span aria-hidden="true">·</span>
+            <span>{`${selected.guests} ${selected.guests === 1 ? 'guest' : 'guests'}`}</span>
+            <Popover.Root open={editingGuests} onOpenChange={open => {
+              if (open) setGuests(String(selected.guests))
+              setEditingGuests(open)
+            }}>
+              <Popover.Trigger asChild>
+                <Button type="button" variant="ghost" size="icon-sm" className="-ml-1.5 rounded-full" aria-label="Edit guest count" disabled={busy}><SquarePen /></Button>
+              </Popover.Trigger>
+              <Popover.Portal>
+                <Popover.Content align="end" sideOffset={8} className="z-50 w-52 rounded-xl bg-background p-3 shadow-lg">
+                  <form className="space-y-2" onSubmit={event => {
+                    event.preventDefault()
+                    if (validGuests && Number(guests) !== selected.guests) void visit('guests')
+                  }}>
+                    <Label htmlFor="occupied-table-guests">Guests</Label>
+                    <div className="flex items-center gap-2">
+                      <Input id="occupied-table-guests" type="number" min="1" max={selectedCapacity} required value={guests} onChange={event => setGuests(event.target.value)} />
+                      <Button disabled={busy || !validGuests || Number(guests) === selected.guests}>Save</Button>
+                    </div>
+                  </form>
+                </Popover.Content>
+              </Popover.Portal>
+            </Popover.Root>
+          </div>}
+        </CardHeader>
+        <CardContent className="space-y-inset px-0">
+          {selected.openedAt ? <>
+            <div className="space-y-3 border-y-[0.75pt] border-border py-inset">{selected.order.length ? selected.order.map((item, index) => <div key={index} className="flex justify-between gap-3 text-sm"><span>{item.quantity} × {itemName(item.id)}</span><span className="shrink-0">{money(lineTotal(item))}</span></div>) : <p className="text-sm text-muted-foreground">No items yet</p>}</div><div className="flex items-center justify-between"><span className="text-sm text-muted-foreground">Total</span><strong className="text-xl">{money(selectedTotal)}</strong></div>
             <Button className="w-full" disabled={busy} onClick={() => openOrder(selected)}>{selected.order.length ? 'View order' : 'Add items'}</Button>
-            <Button variant="outline" className="w-full border-input" disabled={busy || !availableMoves.length} onClick={() => startTransfer('move')}>Move table</Button>
           </> : <><div className="space-y-2"><Label htmlFor="table-guests">Guests</Label><Input id="table-guests" type="number" min="1" max={selectedCapacity} value={guests} onChange={event => setGuests(event.target.value)} /></div><Button className="w-full" disabled={busy || !validGuests} onClick={() => visit('open')}>Open table</Button></>}
-          <Button variant="outline" className="w-full border-input" disabled={busy || !otherTables.length} onClick={() => startTransfer('combine')}>Combine tables</Button>
+          <div className={selected.openedAt ? 'grid grid-cols-2 gap-2' : 'grid'}>
+            {selected.openedAt && <Button variant="outline" className="h-auto min-h-9 min-w-0 whitespace-normal border-input py-2" disabled={busy || !availableMoves.length} onClick={() => startTransfer('move')}>Move table</Button>}
+            <Button variant="outline" className="h-auto min-h-9 min-w-0 whitespace-normal border-input py-2" disabled={busy || !otherTables.length} onClick={() => startTransfer('combine')}>Combine tables</Button>
+          </div>
           {selected.openedAt && !selected.order.length && (
             <Button variant="outline" className="w-full border-destructive text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={busy} onClick={() => visit('close')}>Close table</Button>
           )}
         </CardContent>
-      </> : <CardContent className="flex min-h-48 flex-col items-center justify-center gap-3 px-0"><DiningTableIcon className="size-8 text-primary" /><h2 className="font-semibold">Select a table</h2></CardContent>}</Card>
+      </> : <CardContent className="flex min-h-48 flex-col items-center justify-center gap-3 px-0"><DiningTableIcon className="size-8 text-primary-ink" /><h2 className="font-semibold">Select a table</h2></CardContent>}</Card>
     </div>
     <Dialog open={dialog} onOpenChange={setDialog}>
-      <DialogContent aria-describedby={undefined} className="max-h-[85dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto border-0 shadow-xl sm:max-w-2xl">
+      <DialogContent aria-describedby={undefined} className="max-h-[85dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto shadow-xl sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>Table setup</DialogTitle>
         </DialogHeader>
@@ -310,7 +350,7 @@ export function TablesPage({ tables, grid, request, refresh, openOrder, canOpenO
       </DialogContent>
     </Dialog>
     <Dialog open={transfer !== null} onOpenChange={open => { if (!open) setTransfer(null) }}>
-      <DialogContent className="gap-inset border-0 shadow-xl sm:max-w-[330pt]">
+      <DialogContent className="gap-inset shadow-xl sm:max-w-[330pt]">
         <DialogHeader>
           <DialogTitle>{transfer === 'combine' ? 'Combine tables' : 'Move table'}</DialogTitle>
           <DialogDescription>{transfer === 'combine' ? 'The selected tables will share one order and bill.' : 'The guests and saved order will move to the selected table.'}</DialogDescription>
@@ -318,13 +358,10 @@ export function TablesPage({ tables, grid, request, refresh, openOrder, canOpenO
         <form onSubmit={submitTransfer} className="space-y-inset">
           <div className="space-y-2">
             <Label htmlFor="destination-table">Destination table</Label>
-            <div className="relative">
-              <select id="destination-table" className="h-10 w-full appearance-none rounded-md border border-input bg-background pl-3 pr-10 text-sm" value={destinationId ?? ''} onChange={event => setDestinationId(Number(event.target.value))}>
+            <Select id="destination-table" className="h-10" value={destinationId ?? ''} onChange={event => setDestinationId(Number(event.target.value))}>
                 {!destination && <option value="">Select a table</option>}
                 {destinations.map(table => <option key={table.id} value={table.id} translate="no">{table.name}</option>)}
-              </select>
-              <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2" />
-            </div>
+              </Select>
           </div>
           {startingParty && <div className="space-y-2"><Label htmlFor="combined-guests">Guests</Label><Input id="combined-guests" type="number" min="1" max={selectedCapacity + capacity(destination)} value={partySize} onChange={event => setPartySize(event.target.value)} required /></div>}
           {dialogError && <p role="alert" className="text-sm text-destructive">{dialogError}</p>}

@@ -169,7 +169,7 @@ function Sidebar({ className, children, ...props }: React.ComponentProps<"div">)
         data-slot="sidebar-container"
         className={cn(
           "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-250 ease-in-out motion-reduce:transition-none md:flex",
-          "left-0 border-r-[0.75pt] group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
+          "left-0 after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:border-r-[0.75pt] after:border-sidebar-border group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
           className
         )}
         {...props}
@@ -187,6 +187,7 @@ function Sidebar({ className, children, ...props }: React.ComponentProps<"div">)
 }
 
 function SidebarTrigger({
+  children,
   className,
   onClick,
   ...props
@@ -206,7 +207,7 @@ function SidebarTrigger({
       }}
       {...props}
     >
-      <PanelLeftIcon />
+      {children ?? <PanelLeftIcon />}
       <span className="sr-only">Toggle Sidebar</span>
     </Button>
   )
@@ -273,9 +274,15 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
   )
 }
 
-function SidebarMenuButton({ isActive = false, className, ...props }: React.ComponentProps<"button"> & { isActive?: boolean }) {
+function SidebarMenuButton({ isActive = false, closeOnSelect = false, className, onClick, ...props }: React.ComponentProps<"button"> & { isActive?: boolean; closeOnSelect?: boolean }) {
+  const { isMobile, setOpenMobile } = useSidebar()
+
   return (
     <button
+      onClick={event => {
+        onClick?.(event)
+        if (isMobile && closeOnSelect) setOpenMobile(false)
+      }}
       data-slot="sidebar-menu-button"
       data-sidebar="menu-button"
       data-size="default"

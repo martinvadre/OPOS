@@ -1,20 +1,21 @@
+const { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute } = require('./registers');
+const { expenseMutation } = require('./expenses');
+const { normalizeEmail, sessionCookie, sessionToken, selectedProfile, browserSessions, signInCookies, sessionDuration, sessionRenewalWindow } = require('./session-cookie');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const promptpayPayload = require('promptpay-qr');
 const QRCode = require('qrcode');
-const { promotionFields, validPromotion, promotionProductsAvailable } = require('./promotion');
+const { promotionsWithUsage, promotionFields, validPromotion, promotionProductsAvailable } = require('./promotion');
 const { tableState, tableMutation, productInOpenOrder, changesOrderProduct } = require('./tables');
 const { manualPayments, promptpayEnabled, validManualPayments } = require('./payment-methods');
-const { validSale, recordSale } = require('./sales');
-const { stockMutation, validRecipe } = require('./stock');
+const { validSale, recordSale, editSale } = require('./sales');
+const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('./stock');
 
 const dataDir = process.env.POS_DATA_DIR || __dirname;
-const dataFile = path.join(dataDir, 'pos-data.json');
 const passwordFile = path.join(dataDir, 'password.hash');
 const credentialsFile = path.join(dataDir, 'credentials.json');
-const promptpayFile = path.join(dataDir, 'promptpay-id.txt');
 function writeFile(file, contents) {
   const temporary = `${file}.${crypto.randomBytes(8).toString('hex')}.tmp`;
   const fd = fs.openSync(temporary, 'wx', 0o600);
@@ -31,26 +32,77 @@ if (require.main === module && process.argv.includes('--set-password')) {
 }
 if (!fs.existsSync(credentialsFile) && fs.existsSync(passwordFile)) writeFile(credentialsFile, JSON.stringify({ username: 'admin', passwordHash: fs.readFileSync(passwordFile, 'utf8').trim() }) + '\n');
 if (!fs.existsSync(credentialsFile)) { console.error('No credentials file. Run start.command to create one.'); process.exit(1); }
-function credentials() { return JSON.parse(fs.readFileSync(credentialsFile, 'utf8')); }
-function promptpayId() { return fs.existsSync(promptpayFile) ? fs.readFileSync(promptpayFile, 'utf8').trim() : ''; }
+const accountDirectories = new Map([[1, dataDir]]);
+if (process.env.POS_PREVIEW === '1') accountDirectories.set(2, path.join(dataDir, 'demo-shop'));
+const accountsDir = path.join(dataDir, 'accounts');
+if (fs.existsSync(accountsDir)) {
+  for (const name of fs.readdirSync(accountsDir)) {
+    if (/^[1-9][0-9]*$/.test(name) && fs.existsSync(path.join(accountsDir, name, 'credentials.json'))) {
+      accountDirectories.set(Number(name), path.join(accountsDir, name));
+    }
+  }
+}
+const accountFile = (id, name) => path.join(accountDirectories.get(id), name);
+function credentials(id) { return JSON.parse(fs.readFileSync(accountFile(id, 'credentials.json'), 'utf8')); }
+function promptpayId(id) {
+  const file = accountFile(id, 'promptpay-id.txt');
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
+}
 function checkPassword(password, stored) {
   const [salt, passwordHash] = stored.split(':');
   if (!/^[a-f0-9]{32}$/.test(salt || '') || !/^[a-f0-9]{128}$/.test(passwordHash || '')) throw new Error('Invalid credentials file');
   return crypto.timingSafeEqual(Buffer.from(passwordHash, 'hex'), crypto.scryptSync(password, salt, 64));
 }
 function hashPassword(password) { const salt = crypto.randomBytes(16).toString('hex'); return `${salt}:${crypto.scryptSync(password, salt, 64).toString('hex')}`; }
-checkPassword('', credentials().passwordHash);
-let data = fs.existsSync(dataFile) ? JSON.parse(fs.readFileSync(dataFile, 'utf8')) : { products: [], sales: [] };
-if (!Array.isArray(data.products) || !Array.isArray(data.sales)) throw new Error('Invalid data file');
-function save(next) { writeFile(dataFile, JSON.stringify(next, null, 2) + '\n'); data = next; }
-const sessions = new Map();
+const shops = new Map();
+for (const id of accountDirectories.keys()) {
+  checkPassword('', credentials(id).passwordHash);
+  const file = accountFile(id, 'pos-data.json');
+  const shop = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { products: [], sales: [] };
+  if (!Array.isArray(shop.products) || !Array.isArray(shop.sales)) throw new Error('Invalid data file');
+  shops.set(id, shop);
+}
+function saveShop(id, next) {
+  writeFile(accountFile(id, 'pos-data.json'), JSON.stringify(next, null, 2) + '\n');
+  shops.set(id, next);
+}
+const tokenHash = token => crypto.createHash('sha256').update(token).digest('hex');
+const saveCredentials = (id, saved) => writeFile(accountFile(id, 'credentials.json'), JSON.stringify(saved) + '\n');
+const registerFile = path.join(dataDir, 'opos-registers.json');
+function updateRegisters(action, req, input, secure, owner) {
+  const registry = fs.existsSync(registerFile) ? JSON.parse(fs.readFileSync(registerFile, 'utf8')) : {};
+  for (const [key, device] of Object.entries(registry.devices || {})) {
+    if (device.accountId && device.branchId !== 'main' && !shops.get(device.accountId)?.branches?.some(branch => branch.id === device.branchId && !branch.archived)) {
+      delete registry.devices[key];
+    }
+  }
+  if (action === 'unlock' || action === 'access') {
+    const id = registerOwnerAccount(registry, req);
+    if (id && accountDirectories.has(id)) {
+      const account = credentials(id);
+      const sessions = browserSessions(req);
+      const tokens = [sessions.get(String(id)), sessions.get(undefined)].filter(Boolean);
+      if (tokens.some(value => account.sessions?.[tokenHash(value)] > Date.now())) owner = { id };
+    }
+  }
+  const result = registerMutation(registry, action, req, input, secure, owner);
+  if (result.device) {
+    const shop = shops.get(result.device.accountId);
+    if (shop) {
+      result.value.storeName = shop.shopName || '';
+      result.value.branchName = branchList(shop).find(branch => branch.id === result.device.branchId)?.name;
+    }
+  }
+  if (result.save) writeFile(registerFile, JSON.stringify(registry));
+  return result;
+}
 const attempts = new Map();
 const distDir = path.join(__dirname, 'dist');
 const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const send = (res, status, value) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
-const products = () => data.products.filter(p => p.active).map(({ id, name, price, image, addons, hidden, category, priority, recipe }) => ({ id, name, price, category: category || '', priority: priority || 'medium', recipe: recipe || [], image: image || '', addons: addons || [], hidden: !!hidden })).sort((a, b) => a.name.localeCompare(b.name));
+const products = data => data.products.filter(p => p.active).map(({ id, name, price, image, addons, hidden, category, priority, recipe }) => ({ id, name, price, category: category || '', priority: priority || 'medium', recipe: recipe || [], image: image || '', addons: addons || [], hidden: !!hidden })).sort((a, b) => a.name.localeCompare(b.name));
 // shortcut: send full history for one register; paginate if sales volume makes state slow.
-const sales = () => data.sales.slice().reverse().map(({ requestId, ...sale }) => sale);
+const sales = data => data.sales.slice().reverse().map(({ requestId, ...sale }) => sale);
 const validAddons = addons => Array.isArray(addons) && addons.length <= 20 && addons.every(a => a && typeof a.name === 'string' && a.name.trim().length > 0 && a.name.trim().length <= 80 && Number.isSafeInteger(a.price) && a.price >= 0 && a.price <= 100000000);
 const validProduct = p => p && typeof p.name === 'string' && p.name.trim().length > 0 && p.name.trim().length <= 120 && Number.isSafeInteger(p.price) && p.price >= 0 && p.price <= 100000000 && validAddons(p.addons) && (p.category === undefined || (typeof p.category === 'string' && p.category.trim().length <= 60)) && (p.priority === undefined || ['high', 'medium', 'low'].includes(p.priority)) && (p.image === undefined || (typeof p.image === 'string' && p.image.length <= 2000000));
 const sameOrigin = req => !req.headers.origin || req.headers.origin === `http://${req.headers.host}` || req.headers.origin === `https://${req.headers.host}`;
@@ -62,84 +114,281 @@ async function body(req) {
 async function handler(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   if (!['GET', 'HEAD'].includes(req.method) && !sameOrigin(req)) return send(res, 403, { error: 'Invalid origin' });
+  const secure = !!req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
   if (url.pathname === '/api/login' && req.method === 'POST') {
     const key = req.socket.remoteAddress;
     const recent = (attempts.get(key) || []).filter(t => Date.now() - t < 60000);
     if (recent.length >= 5) return send(res, 429, { error: 'Too many attempts. Wait a minute.' });
     const input = await body(req);
-    const saved = credentials();
     const username = typeof input.username === 'string' ? input.username.trim() : '';
     const password = typeof input.password === 'string' && input.password.length <= 1024 ? input.password : '';
-    if (username.toLowerCase() !== saved.username.toLowerCase() || !checkPassword(password, saved.passwordHash)) { recent.push(Date.now()); attempts.set(key, recent); return send(res, 401, { error: 'Wrong username or password' }); }
+    const [accountId, saved] = [...accountDirectories.keys()].map(id => [id, credentials(id)])
+      .find(([, account]) => account.username.toLowerCase() === username.toLowerCase() || account.email?.toLowerCase() === username.toLowerCase()) || [];
+    if (!saved || !checkPassword(password, saved.passwordHash)) { recent.push(Date.now()); attempts.set(key, recent); return send(res, 401, { error: 'Wrong email, username, or password' }); }
     attempts.delete(key);
     const token = crypto.randomBytes(32).toString('hex');
-    sessions.set(token, Date.now() + 12 * 60 * 60 * 1000);
-    res.setHeader('Set-Cookie', `pos_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`);
-    return send(res, 200, { ok: true });
+    const sessions = Object.fromEntries(Object.entries(saved.sessions || {}).filter(([, expires]) => expires > Date.now()));
+    sessions[tokenHash(token)] = Date.now() + sessionDuration * 1000;
+    saveCredentials(accountId, { ...saved, sessions });
+    res.setHeader('Set-Cookie', signInCookies(req, token, secure, accountId, input.addProfile === true));
+    return send(res, 200, { ok: true, accountId });
+  }
+  if (url.pathname === '/api/signup' && req.method === 'POST') {
+    const input = await body(req);
+    if (input.acceptedTerms !== true) return send(res, 400, { error: 'Accept the OPOS terms of use to sign up' });
+    const username = typeof input.username === 'string' ? input.username.trim() : '';
+    const email = normalizeEmail(input.email);
+    if (!email) return send(res, 400, { error: 'Enter a valid email address' });
+    if (!/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
+    if (typeof input.password !== 'string' || input.password.length < 12 || input.password.length > 1024) return send(res, 400, { error: 'Password must be 12–1024 characters' });
+    const key = `signup:${req.socket.remoteAddress}`;
+    const recent = (attempts.get(key) || []).filter(t => Date.now() - t < 60000);
+    if (recent.length >= 3) return send(res, 429, { error: 'Too many sign-ups. Wait a minute.' });
+    attempts.set(key, [...recent, Date.now()]);
+    if ([...accountDirectories.keys()].some(id => {
+      const account = credentials(id);
+      return account.username.toLowerCase() === username.toLowerCase() || account.email?.toLowerCase() === email;
+    })) return send(res, 409, { error: 'Username or email already exists' });
+    const accountId = Math.max(...accountDirectories.keys()) + 1;
+    const token = crypto.randomBytes(32).toString('hex');
+    const shop = { products: [], sales: [], promotions: [] };
+    fs.mkdirSync(accountsDir, { recursive: true, mode: 0o700 });
+    const temporary = fs.mkdtempSync(path.join(accountsDir, '.signup-'));
+    const directory = path.join(accountsDir, String(accountId));
+    try {
+      writeFile(path.join(temporary, 'credentials.json'), JSON.stringify({
+        username, email, passwordHash: hashPassword(input.password),
+        sessions: { [tokenHash(token)]: Date.now() + sessionDuration * 1000 },
+      }));
+      writeFile(path.join(temporary, 'pos-data.json'), JSON.stringify(shop));
+      fs.renameSync(temporary, directory);
+    } catch (error) {
+      fs.rmSync(temporary, { recursive: true, force: true });
+      throw error;
+    }
+    accountDirectories.set(accountId, directory);
+    shops.set(accountId, shop);
+    res.setHeader('Set-Cookie', signInCookies(req, token, secure, accountId, false));
+    return send(res, 201, { ok: true, accountId });
+  }
+  if (url.pathname === '/api/profiles' && req.method === 'GET') {
+    const sessions = browserSessions(req);
+    const now = Date.now();
+    const profiles = [...shops].flatMap(([id, shop]) => {
+      const account = credentials(id);
+      const token = sessions.get(String(id));
+      const legacy = sessions.get(undefined);
+      if (token && account.sessions?.[tokenHash(token)] > now) return [{ id, username: account.username, name: shop.shopName || '' }];
+      if (legacy && account.sessions?.[tokenHash(legacy)] > now) {
+        res.setHeader('Set-Cookie', sessionCookie(legacy, secure, id));
+        return [{ id, username: account.username, name: shop.shopName || '' }];
+      }
+      return [];
+    });
+    return send(res, 200, { profiles });
   }
   if (url.pathname.startsWith('/api/')) {
-    const token = /(?:^|; )pos_session=([a-f0-9]{64})/.exec(req.headers.cookie || '')?.[1];
-    const now = Date.now();
-    const expires = sessions.get(token) || 0;
-    if (!token || expires <= now) return send(res, 401, { error: 'Sign in to continue' });
-    if (url.pathname === '/api/logout' && req.method === 'POST') { sessions.delete(token); res.setHeader('Set-Cookie', 'pos_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'); return send(res, 200, { ok: true }); }
-    if (expires - now <= 11 * 60 * 60 * 1000) {
-      sessions.set(token, now + 12 * 60 * 60 * 1000);
-      res.setHeader('Set-Cookie', `pos_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : ''}`);
+    const register = url.pathname.startsWith('/api/register/');
+    let branchId = req.headers['x-opos-branch'] || 'main';
+    let registerName, registerId, registerRole, accountId;
+    let requestBody;
+    const readBody = () => body(req);
+    if (register) {
+      const route = url.pathname.slice('/api/register/'.length);
+      const action = registerActions[`${req.method} ${route}`];
+      if (action) {
+        const args = req.method === 'POST' ? (await readBody()) ?? {} : {};
+        const result = updateRegisters(action, req, args, secure);
+        return await sendRegisterResult(result, req, res, send, secure, action === 'pair');
+      }
+      const access = updateRegisters('access', req, {}, secure);
+      if (access.status !== 200) return send(res, access.status, access.value);
+      ({ accountId, branchId, registerName, registerId, registerRole } = access.value);
+      if (req.method === 'PATCH') requestBody = (await readBody()) ?? {};
+      if (!canUseRegisterRoute(req.method, route, requestBody, registerRole)) {
+        return send(res, 403, { error: 'This action is unavailable for this device role' });
+      }
+      url.pathname = `/api/${route}`;
     }
-    if (url.pathname === '/api/settings' && req.method === 'GET') return send(res, 200, { username: credentials().username, promptpayId: promptpayId(), promptpayEnabled: promptpayEnabled(data, promptpayId()), manualPayments: manualPayments(data) });
+    const profile = selectedProfile(req);
+    const token = sessionToken(req, profile);
+    const sessionId = token && tokenHash(token);
+    if (!register) {
+      const now = Date.now();
+      const candidates = profile === undefined ? [...accountDirectories.keys()] : [Number(profile)].filter(id => accountDirectories.has(id));
+      const match = sessionId && candidates.map(id => [id, credentials(id)]).find(([, account]) => account.sessions?.[sessionId] > now);
+      if (!match) return send(res, 401, { error: 'Sign in to continue' });
+      let account;
+      [accountId, account] = match;
+      if (url.pathname === '/api/logout' && req.method === 'POST') {
+        const sessions = browserSessions(req);
+        const legacy = sessions.get(undefined);
+        const cookies = [sessionCookie('', secure, accountId)];
+        if (legacy && account.sessions[tokenHash(legacy)]) {
+          delete account.sessions[tokenHash(legacy)];
+          cookies.push(sessionCookie('', secure));
+        }
+        const current = sessions.get(String(accountId));
+        if (current) delete account.sessions[tokenHash(current)];
+        saveCredentials(accountId, account);
+        res.setHeader('Set-Cookie', cookies);
+        return send(res, 200, { ok: true });
+      }
+      const cookies = [];
+      if (account.sessions[sessionId] - now <= sessionRenewalWindow * 1000) {
+        account.sessions[sessionId] = now + sessionDuration * 1000;
+        saveCredentials(accountId, account);
+        cookies.push(sessionCookie(token, secure, profile));
+      }
+      if (url.pathname === '/api/state' && req.headers['x-opos-profile'] === 'default') cookies.push(sessionCookie(token, secure, accountId));
+      if (cookies.length) res.setHeader('Set-Cookie', cookies.length === 1 ? cookies[0] : cookies);
+    }
+    if (!['GET', 'HEAD'].includes(req.method)) requestBody ??= (await readBody()) ?? {};
+    const shop = shops.get(accountId);
+    if (!shop) return send(res, 404, { error: 'Shop not found' });
+    const route = url.pathname.slice('/api/'.length);
+    if (!register) {
+      const branchEdit = /^branches\/([^/]+)$/.exec(route);
+      if (branchEdit && req.method === 'DELETE') {
+        const { password } = requestBody;
+        if (typeof password !== 'string' || password.length > 1024 || !checkPassword(password, credentials(accountId).passwordHash)) {
+          return send(res, 403, { error: 'Owner password is incorrect' });
+        }
+        const next = structuredClone(shop);
+        const result = archiveBranch(next, branchEdit[1]);
+        if (result.save) saveShop(accountId, next);
+        return send(res, result.status, result.value);
+      }
+      if (route === 'shop' && req.method === 'GET') return send(res, 200, shopOverview(shop));
+      if (route === 'shop' && req.method === 'PUT') {
+        const next = structuredClone(shop);
+        const result = renameShop(next, requestBody.name);
+        if (result.save) saveShop(accountId, next);
+        return send(res, result.status, result.value);
+      }
+      if ((branchEdit && req.method === 'PATCH') || (route === 'branches' && req.method === 'POST')) {
+        const next = structuredClone(shop);
+        const result = saveBranchDetails(next, branchEdit?.[1], requestBody);
+        if (result.save) saveShop(accountId, next);
+        return send(res, result.status, result.value);
+      }
+      const action = ownerRegisterActions[`${req.method} ${route}`];
+      if (action) {
+        const result = updateRegisters(action, req, requestBody ?? {}, secure, { id: accountId, branches: branchList(shop) });
+        return send(res, result.status, result.value);
+      }
+    }
+    if (branchId !== 'main' && (route.startsWith('products') || route.startsWith('promotions') || (route === 'stock' && req.method === 'POST'))) {
+      return send(res, 403, { error: 'Manage the shared menu, promotions and stock items from the main branch' });
+    }
+    const data = branchState(shop, branchId);
+    if (!data) return send(res, 404, { error: 'Branch not found' });
+    const save = next => {
+      if (branchId === 'main') return saveShop(accountId, next);
+      const nextShop = structuredClone(shop);
+      saveBranch(nextShop, branchId, next);
+      saveShop(accountId, nextShop);
+    };
+    const branchRecipient = () => branchId === 'main' ? promptpayId(accountId) : data.promptpayId || '';
+    if (url.pathname === '/api/session' && req.method === 'GET') return send(res, 200, { ok: true });
+    if (url.pathname === '/api/settings' && req.method === 'GET') return send(res, 200, { username: credentials(accountId).username, email: credentials(accountId).email || '', promptpayId: branchRecipient(), promptpayEnabled: promptpayEnabled(data, branchRecipient()), manualPayments: manualPayments(data) });
     if (url.pathname === '/api/settings' && req.method === 'PUT') {
-      const input = await body(req);
-      const saved = credentials();
+      const input = requestBody;
+      const saved = credentials(accountId);
       const username = typeof input.username === 'string' ? input.username.trim() : saved.username;
+      const email = input.email === undefined ? saved.email : normalizeEmail(input.email);
+      if (input.email !== undefined && !email) return send(res, 400, { error: 'Enter a valid email address' });
+      if (input.email !== undefined && email !== saved.email && (typeof input.currentPassword !== 'string' || input.currentPassword.length > 1024 || !checkPassword(input.currentPassword, saved.passwordHash))) {
+        return send(res, 403, { error: 'Current password is incorrect' });
+      }
+      if (email && [...accountDirectories.keys()].some(id => id !== accountId && credentials(id).email?.toLowerCase() === email)) {
+        return send(res, 409, { error: 'Username or email already exists' });
+      }
       if (!/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
       if (input.promptpayEnabled !== undefined && typeof input.promptpayEnabled !== 'boolean') return send(res, 400, { error: 'Choose whether PromptPay is enabled' });
       if (input.manualPayments !== undefined && !validManualPayments(input.manualPayments)) return send(res, 400, { error: 'Enter up to 8 unique payment names of 1–30 characters' });
-      const nextPromptpayId = input.promptpayId === undefined ? promptpayId() : typeof input.promptpayId === 'string' ? input.promptpayId.trim() : null;
+      const nextPromptpayId = input.promptpayId === undefined ? branchRecipient() : typeof input.promptpayId === 'string' ? input.promptpayId.trim() : null;
       if (nextPromptpayId === null || (nextPromptpayId && !/^(0\d{9}|\d{13})$/.test(nextPromptpayId))) return send(res, 400, { error: 'Enter a 10-digit phone or 13-digit PromptPay ID' });
       const next = structuredClone(data);
       if (input.promptpayEnabled !== undefined) next.promptpayEnabled = input.promptpayEnabled;
       if (input.manualPayments !== undefined) next.manualPayments = input.manualPayments.map(name => name.trim());
-      if (input.promptpayId !== undefined && !promptpayEnabled(next, promptpayId())) return send(res, 409, { error: 'Enable PromptPay before setting its ID' });
+      if (input.promptpayId !== undefined && !promptpayEnabled(next, branchRecipient())) return send(res, 409, { error: 'Enable PromptPay before setting its ID' });
       if (input.newPassword !== undefined) {
         if (typeof input.currentPassword !== 'string' || !checkPassword(input.currentPassword, saved.passwordHash)) return send(res, 403, { error: 'Current password is incorrect' });
         if (typeof input.newPassword !== 'string' || input.newPassword.length < 12 || input.newPassword.length > 1024) return send(res, 400, { error: 'New password must be 12–1024 characters' });
         saved.passwordHash = hashPassword(input.newPassword);
+        saved.sessions = { [sessionId]: saved.sessions[sessionId] };
+      }
+      if ([...accountDirectories.keys()].some(id => id !== accountId && credentials(id).username.toLowerCase() === username.toLowerCase())) {
+        return send(res, 409, { error: 'Username already exists' });
       }
       saved.username = username;
-      writeFile(credentialsFile, JSON.stringify(saved) + '\n');
-      if (input.promptpayId !== undefined) writeFile(promptpayFile, nextPromptpayId + '\n');
-      if (input.promptpayEnabled !== undefined || input.manualPayments !== undefined) save(next);
-      if (input.newPassword !== undefined) { const expires = sessions.get(token); sessions.clear(); sessions.set(token, expires); }
-      return send(res, 200, { username, promptpayId: nextPromptpayId, promptpayEnabled: promptpayEnabled(data, nextPromptpayId), manualPayments: manualPayments(data) });
+      if (email) saved.email = email;
+      saveCredentials(accountId, saved);
+      if (input.promptpayId !== undefined) {
+        if (branchId === 'main') writeFile(accountFile(accountId, 'promptpay-id.txt'), nextPromptpayId + '\n');
+        else next.promptpayId = nextPromptpayId;
+      }
+      if (input.promptpayEnabled !== undefined || input.manualPayments !== undefined || (branchId !== 'main' && input.promptpayId !== undefined)) save(next);
+      return send(res, 200, { username, email: email || '', promptpayId: nextPromptpayId, promptpayEnabled: promptpayEnabled(data, nextPromptpayId), manualPayments: manualPayments(data) });
     }
-    if (url.pathname === '/api/state' && req.method === 'GET') return send(res, 200, { ...tableState(data), stock: data.stock || [], promptpayEnabled: promptpayEnabled(data, promptpayId()), promptpayConfigured: promptpayEnabled(data, promptpayId()) && !!promptpayId(), manualPayments: manualPayments(data), products: products(), sales: sales(), promotions: (data.promotions || []).filter(p => p.active !== false) });
+    if (url.pathname === '/api/state' && req.method === 'GET') {
+      const catalog = products(data);
+      return send(res, 200, {
+        accountId, branchId, branchName: branchList(shop).find(branch => branch.id === branchId).name, registerName, registerId, registerRole,
+        ...tableState(data),
+        products: register && registerRole !== 'owner' ? catalog.map(({ recipe, addons, ...product }) => ({
+          ...product, addons: addons.map(({ name, price }) => ({ name, price })),
+        })).filter(product => !product.hidden) : catalog,
+        promotions: promotionsWithUsage(data, shopSales(shop)).filter(promotion => !register || registerRole === 'owner' || !promotion.hidden),
+        promptpayEnabled: promptpayEnabled(data, branchRecipient()),
+        promptpayConfigured: promptpayEnabled(data, branchRecipient()) && !!branchRecipient(),
+        manualPayments: manualPayments(data),
+        ...((!register || registerRole !== 'cashier') && { stock: stockWithPacks(data), sales: sales(data) }),
+        ...((!register || registerRole === 'owner') && { expenses: (data.expenses || []).filter(expense => expense.active !== false) }),
+      });
+    }
     if (url.pathname === '/api/promptpay' && req.method === 'GET') {
       const amount = Number(url.searchParams.get('amount'));
       if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000000) return send(res, 400, { error: 'Invalid PromptPay amount' });
-      const recipient = promptpayId();
+      const recipient = branchRecipient();
       if (!promptpayEnabled(data, recipient)) return send(res, 409, { error: 'Enable PromptPay in Settings first' });
       if (!/^(0\d{9}|\d{13})$/.test(recipient)) return send(res, 503, { error: 'Set a valid PromptPay phone or national ID in promptpay-id.txt' });
       const qr = await QRCode.toDataURL(promptpayPayload(recipient, { amount: amount / 100 }), { width: 280, margin: 2 });
       return send(res, 200, { qr });
     }
     const tableRoute = url.pathname.slice('/api/'.length);
-    if (req.method === 'POST' && (tableRoute === 'stock' || /^stock\/\d+\/restock$/.test(tableRoute))) {
-      const input = await body(req);
+    const stockItemRoute = /^stock\/(\d+)$/.exec(tableRoute);
+    if (req.method === 'DELETE' && stockItemRoute) {
+      if (branchId !== 'main') return send(res, 403, { error: 'Remove stock items from the main branch' });
       const next = structuredClone(data);
-      const result = stockMutation(next, tableRoute, input);
+      const result = removeStockItem(next, Number(stockItemRoute[1]));
+      if (result.save) save(next);
+      return send(res, result.status, result.value);
+    }
+    if ((req.method === 'POST' && (tableRoute === 'stock' || /^stock\/\d+\/restock$/.test(tableRoute))) || (req.method === 'PATCH' && /^stock\/\d+$/.test(tableRoute))) {
+      const input = requestBody;
+      const next = structuredClone(data);
+      const result = stockMutation(next, tableRoute, input, branchId !== 'main' || registerRole === 'manager');
       if (result.save) save(next);
       return send(res, result.status, result.value);
     }
     if (((tableRoute === 'restaurant' || tableRoute === 'tables/grid') && req.method === 'PUT') || ((tableRoute === 'tables' || /^tables\/\d+$/.test(tableRoute)) && ['POST', 'PATCH', 'DELETE'].includes(req.method))) {
-      const input = await body(req);
+      const input = requestBody;
       const next = structuredClone(data);
       const result = tableMutation(next, tableRoute, req.method, input);
       if (result.save) save(next);
       return send(res, result.status, result.value);
     }
+    if ((tableRoute === 'expenses' && req.method === 'POST') || (/^expenses\/\d+$/.test(tableRoute) && ['PUT', 'DELETE'].includes(req.method))) {
+      const input = requestBody;
+      const next = structuredClone(data);
+      const result = expenseMutation(next, tableRoute, req.method, input);
+      if (result.save) save(next);
+      return send(res, result.status, result.value);
+    }
     if (url.pathname === '/api/promotions' && req.method === 'POST') {
-      const input = await body(req);
+      const input = requestBody;
       if (!validPromotion(input)) return send(res, 400, { error: 'Enter a valid promotion name and value' });
       if (!promotionProductsAvailable(input, data.products)) return send(res, 400, { error: 'Selected category or add-on unavailable' });
       const next = structuredClone(data);
@@ -151,7 +400,7 @@ async function handler(req, res) {
     }
     const promotionMatch = /^\/api\/promotions\/(\d+)$/.exec(url.pathname);
     if (promotionMatch && req.method === 'PUT') {
-      const input = await body(req);
+      const input = requestBody;
       if (!validPromotion(input) || !promotionProductsAvailable(input, data.products)) return send(res, 400, { error: 'Enter a valid promotion and available categories or add-on' });
       const next = structuredClone(data);
       const promotion = (next.promotions || []).find(p => p.id === Number(promotionMatch[1]) && p.active !== false);
@@ -163,7 +412,7 @@ async function handler(req, res) {
       return send(res, 200, { ok: true });
     }
     if (promotionMatch && req.method === 'PATCH') {
-      const input = await body(req);
+      const input = requestBody;
       if (typeof input.hidden !== 'boolean') return send(res, 400, { error: 'Invalid visibility' });
       const next = structuredClone(data);
       const promotion = (next.promotions || []).find(p => p.id === Number(promotionMatch[1]) && p.active !== false);
@@ -182,7 +431,7 @@ async function handler(req, res) {
     }
     if (url.pathname === '/api/products/import' && req.method === 'POST') {
       const { parseMenuCsv, importMenuItems } = await import('./menu-import.mjs');
-      const payload = await body(req);
+      const payload = requestBody;
       let items;
       try { items = parseMenuCsv(payload?.csv); } catch (error) { return send(res, 400, { error: error.message }); }
       const next = structuredClone(data);
@@ -191,25 +440,25 @@ async function handler(req, res) {
       return send(res, 200, result);
     }
     if (url.pathname === '/api/products' && req.method === 'POST') {
-      const p = await body(req);
+      const p = requestBody;
       if (!validProduct(p)) return send(res, 400, { error: 'Enter a valid product and add-ons' });
-      if (!validRecipe(data, p.recipe)) return send(res, 400, { error: 'Enter valid recipe quantities and stock items' });
+      if (!validProductRecipes(data, p)) return send(res, 400, { error: 'Use valid recipe quantities; add-on stock must be in the Add-on category' });
       const next = structuredClone(data);
       const id = Math.max(0, ...next.products.map(p => p.id)) + 1;
-      next.products.push({ id, name: p.name.trim(), price: p.price, priority: p.priority || 'medium', recipe: p.recipe || [], addons: p.addons.map(a => ({ name: a.name.trim(), price: a.price })), category: p.category?.trim() || '', image: typeof p.image === 'string' ? p.image : '', active: true, hidden: false });
+      next.products.push({ id, name: p.name.trim(), price: p.price, priority: p.priority || 'medium', recipe: p.recipe || [], addons: p.addons.map(a => ({ name: a.name.trim(), price: a.price, recipe: a.recipe || [] })), category: p.category?.trim() || '', image: typeof p.image === 'string' ? p.image : '', active: true, hidden: false });
       save(next);
       return send(res, 201, { id });
     }
     const match = /^\/api\/products\/(\d+)$/.exec(url.pathname);
     if (match && req.method === 'PUT') {
-      const p = await body(req);
+      const p = requestBody;
       if (!validProduct(p)) return send(res, 400, { error: 'Enter a valid product and add-ons' });
-      if (!validRecipe(data, p.recipe)) return send(res, 400, { error: 'Enter valid recipe quantities and stock items' });
       const next = structuredClone(data);
       const current = next.products.find(p => p.id === Number(match[1]) && p.active);
       if (!current) return send(res, 404, { error: 'Product not found' });
+      if (!validProductRecipes(data, p, current)) return send(res, 400, { error: 'Use valid recipe quantities; add-on stock must be in the Add-on category' });
       if (changesOrderProduct(current, p) && productInOpenOrder(next, current.id)) return send(res, 409, { error: 'Finish open table orders before changing this product' });
-      Object.assign(current, { name: p.name.trim(), price: p.price, addons: p.addons.map(a => ({ name: a.name.trim(), price: a.price })), ...(p.category !== undefined ? { category: p.category.trim() } : {}), ...(p.priority !== undefined ? { priority: p.priority } : {}), ...(p.image !== undefined ? { image: p.image } : {}), ...(p.recipe !== undefined ? { recipe: p.recipe } : {}) });
+      Object.assign(current, { name: p.name.trim(), price: p.price, addons: p.addons.map(a => ({ name: a.name.trim(), price: a.price, recipe: a.recipe ?? current.addons?.find(addon => addon.name.toLowerCase() === a.name.trim().toLowerCase())?.recipe ?? [] })), ...(p.category !== undefined ? { category: p.category.trim() } : {}), ...(p.priority !== undefined ? { priority: p.priority } : {}), ...(p.image !== undefined ? { image: p.image } : {}), ...(p.recipe !== undefined ? { recipe: p.recipe } : {}) });
       save(next);
       return send(res, 200, { ok: true });
     }
@@ -223,7 +472,7 @@ async function handler(req, res) {
       return send(res, 200, { ok: true });
     }
     if (match && req.method === 'PATCH') {
-      const input = await body(req);
+      const input = requestBody;
       if (typeof input.hidden !== 'boolean') return send(res, 400, { error: 'Invalid visibility' });
       const next = structuredClone(data);
       const current = next.products.find(p => p.id === Number(match[1]) && p.active);
@@ -233,18 +482,31 @@ async function handler(req, res) {
       save(next);
       return send(res, 200, { ok: true });
     }
+    const saleEdit = /^\/api\/sales\/(\d+)$/.exec(url.pathname);
+    if (saleEdit && req.method === 'PATCH') {
+      const input = requestBody;
+      const next = structuredClone(data);
+      const result = editSale(next, Number(saleEdit[1]), input);
+      if (result.save) save(next);
+      return send(res, result.status, result.value);
+    }
     if (url.pathname === '/api/sales' && req.method === 'POST') {
-      const order = await body(req);
+      const order = requestBody;
       if (!validSale(order)) return send(res, 400, { error: 'Invalid sale' });
       const next = structuredClone(data);
-      const result = recordSale(next, order, promptpayId());
+      const result = recordSale(next, order, branchRecipient(), shopSales(shop));
       if (result.save) save(next);
       return send(res, result.status, result.value);
     }
     return send(res, 404, { error: 'Not found' });
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Method not allowed' });
-  const file = url.pathname === '/' || url.pathname === '/index.html' ? 'index.html' : /^\/assets\/[\w.-]+$/.test(url.pathname) ? url.pathname.slice(1) : null;
+  if (['/', '/index.html', '/admin', '/admin/'].includes(url.pathname)) {
+    const destination = url.pathname.startsWith('/admin') ? '/manage' : '/pos';
+    res.writeHead(307, { Location: destination + url.search, 'Cache-Control': 'no-store' });
+    return res.end();
+  }
+  const file = ['/manage', '/manage/', '/pos', '/pos/'].includes(url.pathname) ? 'index.html' : /^\/assets\/[\w.-]+$/.test(url.pathname) ? url.pathname.slice(1) : null;
   if (!file || !fs.existsSync(path.join(distDir, file))) return send(res, 404, { error: 'Not found' });
   res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   fs.createReadStream(path.join(distDir, file)).pipe(res);

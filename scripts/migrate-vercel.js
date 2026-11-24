@@ -18,6 +18,8 @@ async function main() {
     await client.query('CREATE SEQUENCE IF NOT EXISTS pos_account_ids START WITH 2');
     await client.query("CREATE TABLE IF NOT EXISTS pos_credentials (id integer PRIMARY KEY DEFAULT nextval('pos_account_ids'), username text NOT NULL, password_hash text NOT NULL, promptpay_id text)");
     await client.query('CREATE UNIQUE INDEX IF NOT EXISTS pos_credentials_username_unique ON pos_credentials (lower(username))');
+    await client.query('ALTER TABLE pos_credentials ADD COLUMN IF NOT EXISTS email text');
+    await client.query('CREATE UNIQUE INDEX IF NOT EXISTS pos_credentials_email_unique ON pos_credentials (lower(email)) WHERE email IS NOT NULL');
     await client.query('INSERT INTO pos_credentials (id, username, password_hash) VALUES (1, $1, $2) ON CONFLICT (id) DO NOTHING', ['admin', process.env.POS_PASSWORD_HASH]);
     if (/^(0\d{9}|\d{13})$/.test(process.env.POS_PROMPTPAY_ID || '')) await client.query('UPDATE pos_credentials SET promptpay_id = $1 WHERE id = 1 AND promptpay_id IS NULL', [process.env.POS_PROMPTPAY_ID]);
     if (process.argv.includes('--credentials-only')) { await client.query('COMMIT'); console.log('Login credentials initialized.'); return; }

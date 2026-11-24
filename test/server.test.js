@@ -13,24 +13,38 @@ test('add-ons, promotions, hidden products, and sales persist without double cou
   setup.stdin.end('test-password-123');
   await new Promise((resolve, reject) => setup.on('exit', code => code === 0 ? resolve() : reject(new Error('Password setup failed'))));
   fs.writeFileSync(path.join(dir, 'promptpay-id.txt'), '0123456789\n', { mode: 0o600 });
-  const child = spawn(process.execPath, ['server.js'], { cwd, env: { ...process.env, POS_DATA_DIR: dir, PORT: String(port) }, stdio: 'ignore' });
+  let child = spawn(process.execPath, ['server.js'], { cwd, env: { ...process.env, POS_DATA_DIR: dir, PORT: String(port) }, stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
   try {
     for (let i = 0; i < 100; i++) {
       try { await fetch(base); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
     }
+    for (const [route, destination] of [['/', '/pos'], ['/admin', '/manage']]) {
+      const response = await fetch(base + route, { redirect: 'manual' });
+      assert.equal(response.status, 307);
+      assert.equal(response.headers.get('location'), destination);
+    }
     let cookie;
     const call = async (route, method = 'GET', payload) => {
       const response = await fetch(`${base}/api/${route}`, { method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: payload && JSON.stringify(payload) });
+      if (route === 'login' && response.ok) assert.match(response.headers.get('set-cookie'), /^pos_session=[a-f0-9]{64}; .*Max-Age=2592000$/);
       if (response.headers.get('set-cookie')) cookie = response.headers.get('set-cookie').split(';')[0];
       return { status: response.status, data: await response.json() };
     };
     assert.equal((await call('state')).status, 401);
     assert.equal((await call('login', 'POST', { username: 'admin', password: 'test-password-123' })).status, 200);
+    assert.equal((await call('session')).status, 200);
     assert.equal((await call('settings')).data.username, 'admin');
+    await new Promise(resolve => { child.once('exit', resolve); child.kill(); });
+    child = spawn(process.execPath, ['server.js'], { cwd, env: { ...process.env, POS_DATA_DIR: dir, PORT: String(port) }, stdio: 'ignore' });
+    for (let i = 0; i < 100; i++) {
+      try { await fetch(base); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
+    }
+    assert.equal((await call('session')).status, 200);
     assert.equal((await call('settings', 'PUT', { username: 'shop.owner', currentPassword: 'wrong', newPassword: 'changed-password-123' })).status, 403);
     assert.equal((await call('settings', 'PUT', { username: 'shop.owner', currentPassword: 'test-password-123', newPassword: 'changed-password-123' })).status, 200);
     assert.equal((await call('logout', 'POST')).status, 200);
+    assert.equal((await call('session')).status, 401);
     assert.equal((await call('login', 'POST', { username: 'admin', password: 'test-password-123' })).status, 401);
     assert.equal((await call('login', 'POST', { username: 'shop.owner', password: 'changed-password-123' })).status, 200);
     const product = await call('products', 'POST', { name: 'Tea', price: 250, addons: [{ name: 'Cream cheese', price: 1000 }] });
@@ -89,6 +103,19 @@ test('add-ons, promotions, hidden products, and sales persist without double cou
     assert.equal((await call('promotions/' + promotion.data.id, 'DELETE')).status, 200);
     assert.equal((await call('state')).data.promotions.length, 0);
     assert.equal((await call('sales', 'POST', { ...order, requestId: crypto.randomUUID() })).status, 409);
+    const saleRoute = 'sales/' + first.data.id;
+    assert.equal((await call(saleRoute, 'PATCH', { editedAt: null, action: 'payment', payment: 'invalid' })).status, 400);
+    assert.equal((await call(saleRoute, 'PATCH', { editedAt: null, action: 'payment', payment: 'promptpay' })).status, 200);
+    const editedSale = (await call('state')).data.sales.find(sale => sale.id === first.data.id);
+    assert.equal(editedSale.payment, 'promptpay');
+    assert.equal(editedSale.originalPayment.method, 'cash');
+    assert.ok(editedSale.editedAt);
+    assert.equal((await call(saleRoute, 'PATCH', { editedAt: null, action: 'void' })).status, 409);
+    assert.equal((await call(saleRoute, 'PATCH', { editedAt: editedSale.editedAt, action: 'void' })).status, 200);
+    const voidedSale = (await call('state')).data.sales.find(sale => sale.id === first.data.id);
+    assert.ok(voidedSale.voidedAt);
+    assert.equal(voidedSale.total, 2400);
+    assert.equal((await call('sales', 'POST', order)).data.id, first.data.id);
     assert.equal(fs.statSync(path.join(dir, 'credentials.json')).mode & 0o777, 0o600);
     const second = await call('products', 'POST', { name: 'Coffee', price: 300, addons: [] });
     assert.equal((await call('promotions', 'POST', { name: 'Invalid scope', type: 'fixed', value: 100, productIds: [9999] })).status, 400);
@@ -234,6 +261,28 @@ test('add-ons, promotions, hidden products, and sales persist without double cou
     assert.equal(refill.data.quantity, 2000);
     assert.equal(refill.data.unitCost, (1599 * 25 + 20050) / 2000);
     assert.deepEqual(refill.data.lastPurchase, { quantity: 401, cost: 20050 });
+    const packed = await call('stock', 'POST', { name: 'Packed condensed milk', unit: 'ml', packSize: 500, packCount: 2, cost: 10000 });
+    assert.equal(packed.status, 201);
+    const edited = await call(`stock/${packed.data.id}`, 'PATCH', { name: 'Milk cartons', unit: 'ml', quantity: 900, expectedQuantity: 1000 });
+    assert.equal(edited.status, 200);
+    assert.equal(edited.data.name, 'Milk cartons');
+    assert.equal(edited.data.quantity, 900);
+    assert.deepEqual(edited.data.lastPurchase, packed.data.lastPurchase);
+    assert.equal((await call(`stock/${packed.data.id}`, 'PATCH', { name: 'Milk cartons', unit: 'ml', quantity: 800, expectedQuantity: 1000 })).status, 409);
+    assert.equal((await call(`stock/${milk.data.id}`, 'PATCH', { name: 'Condensed milk', unit: 'g' })).status, 409);
+    assert.equal((await fetch(base + '/admin')).status, 200);
+
+    assert.equal((await call(`stock/${packed.data.id}/restock`, 'POST', { packSize: 500, packCount: 1.5, cost: 0 })).status, 400);
+    assert.equal((await call(`stock/${milk.data.id}`, 'DELETE')).status, 200);
+    assert.equal((await call(`stock/${packed.data.id}`, 'DELETE')).status, 200);
+    assert.equal((await call('state')).data.stock.some(item => item.id === packed.data.id), false);
+    const replacement = await call('stock', 'POST', { name: 'Replacement', unit: 'pcs', quantity: 1, cost: 0 });
+    assert.ok(replacement.data.id > packed.data.id);
+    assert.equal((await call(`stock/${packed.data.id}`, 'DELETE')).status, 404);
+
+    assert.equal(packed.data.quantity, 1000);
+    assert.deepEqual(packed.data.lastPurchase, { quantity: 1000, cost: 10000, packSize: 500, packCount: 2 });
+
 
     assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'pos-data.json'), 'utf8')).products.some(item => item.id === importedItem.id), true);
   } finally {

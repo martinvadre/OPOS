@@ -5,3 +5,5 @@ promptpay-id.txt
 pos.sqlite
 pos.sqlite-wal
 pos.sqlite-shm
+
+opos-registers.json*

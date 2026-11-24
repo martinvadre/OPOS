@@ -14,6 +14,8 @@ async function main() {
     await client.query("SELECT setval('pos_account_ids', GREATEST((SELECT COALESCE(MAX(id), 0) FROM pos_credentials), 1))");
     await client.query("ALTER TABLE pos_credentials ALTER COLUMN id SET DEFAULT nextval('pos_account_ids')");
     await client.query('CREATE UNIQUE INDEX IF NOT EXISTS pos_credentials_username_unique ON pos_credentials (lower(username))');
+    await client.query('ALTER TABLE pos_credentials ADD COLUMN IF NOT EXISTS email text');
+    await client.query('CREATE UNIQUE INDEX IF NOT EXISTS pos_credentials_email_unique ON pos_credentials (lower(email)) WHERE email IS NOT NULL');
     await client.query('ALTER TABLE pos_credentials ADD COLUMN IF NOT EXISTS promptpay_id text');
     const localPromptpay = path.join(__dirname, '..', 'promptpay-id.txt');
     const promptpayId = /^(0\d{9}|\d{13})$/.test(process.env.POS_PROMPTPAY_ID || '') ? process.env.POS_PROMPTPAY_ID : fs.existsSync(localPromptpay) ? fs.readFileSync(localPromptpay, 'utf8').trim() : '';

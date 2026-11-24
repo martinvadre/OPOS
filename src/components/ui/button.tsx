@@ -4,20 +4,20 @@ import { cn } from "@/lib/utils"
 import * as Slot from "@radix-ui/react-slot"
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:border-ring focus-visible:ring-[2.25pt] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:ring-[2.25pt] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        default: "bg-primary text-primary-foreground shadow-xs hover:bg-primary-ink",
         destructive:
-          "bg-destructive text-white hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40",
+          "bg-destructive text-white shadow-xs hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40",
         outline:
-          "border-[0.75pt] bg-background text-primary shadow-xs hover:bg-accent hover:text-primary dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
+          "border-[0.75pt] bg-background text-primary-ink shadow-xs hover:bg-accent hover:text-primary-ink dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
         secondary:
-          "bg-secondary text-primary hover:bg-secondary/80",
+          "bg-secondary text-primary-ink shadow-xs hover:bg-secondary/80",
         ghost:
-          "text-primary hover:bg-accent hover:text-primary dark:hover:bg-accent/50",
-        link: "text-primary underline-offset-4 hover:underline",
+          "text-primary-ink hover:bg-accent hover:text-primary-ink dark:hover:bg-accent/50",
+        link: "text-primary-ink underline-offset-4 hover:underline",
       },
       size: {
         default: "h-9 px-4 py-2 has-[>svg]:px-3",

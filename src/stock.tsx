@@ -1,9 +1,12 @@
 import { useState, type FormEvent } from 'react'
-import { Plus, X } from 'lucide-react'
+import { unitLabel, type MeasurementUnit } from '../unit-conversion.mjs'
+import { RecipeQuantity } from '@/recipe-quantity'
+import { PackagePlus, Plus, SquarePen, Trash2, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Card, CardContent } from '@/components/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 
@@ -12,77 +15,117 @@ type Unit = typeof units[number]
 export type StockItem = {
   id: number
   name: string
+  category?: string
   unit: Unit
   quantity: number
+  density?: number | null
   unitCost: number
-  lastPurchase: { quantity: number; cost: number }
+  packs?: { packSize: number; packCount: number }[]
+  lastPurchase: { quantity: number; cost: number; packSize?: number; packCount?: number }
 }
-export type RecipeLine = { stockId: number; quantity: number }
+export type RecipeLine = { stockId: number; quantity: number; displayUnit?: MeasurementUnit }
 
 const currency = new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' })
 const formatMoney = (satang: number) => currency.format(satang / 100)
 const formatQuantity = new Intl.NumberFormat('th-TH', { maximumFractionDigits: 3 })
-const selectStyle = 'h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm'
 
-export function RecipeEditor({ stock, recipe, onChange }: {
+export function RecipeEditor({ stock, recipe, onChange, id = 'product-stock-recipe', label = 'Stock recipe', stockCategory }: {
   stock: StockItem[]
   recipe: RecipeLine[]
   onChange: (recipe: RecipeLine[]) => void
+  id?: string
+  label?: string
+  stockCategory?: string
 }) {
-  const unused = stock.filter(item => !recipe.some(line => line.stockId === item.id))
+  const eligibleStock = stockCategory ? stock.filter(item => item.category?.trim().toLowerCase() === stockCategory.toLowerCase()) : stock
+  const unused = eligibleStock.filter(item => !recipe.some(line => line.stockId === item.id))
   const byId = new Map(stock.map(item => [item.id, item]))
   const cost = recipe.reduce((sum, line) => sum + line.quantity * (byId.get(line.stockId)?.unitCost ?? 0), 0)
 
-  return <fieldset className="space-y-2">
-    <legend className="text-sm font-medium">Stock recipe <span className="text-muted-foreground">(optional)</span></legend>
+  return <fieldset aria-labelledby={id} className="space-y-3">
+    <div className="flex items-center justify-between">
+      <span id={id} className="text-sm font-medium">{label} <span className="text-muted-foreground">(optional)</span></span>
+      <Button type="button" variant="outline" size="sm" aria-label="Add ingredient" disabled={!unused.length || recipe.length >= 50}
+        onClick={() => onChange([...recipe, { stockId: unused[0].id, quantity: 1 }])}><Plus />Add</Button>
+    </div>
     {recipe.map((line, index) => {
       const item = byId.get(line.stockId)
-      return <div key={index} className="grid grid-cols-[minmax(0,1fr)_6rem_auto_auto] items-center gap-2">
-        <select aria-label="Stock item" className={selectStyle} value={line.stockId} onChange={event => {
+      return <div key={index} className="grid grid-cols-[minmax(0,1fr)_7rem_2rem] items-center gap-2">
+        <Select className="border border-input shadow-none" aria-label="Stock item" value={line.stockId} onChange={event => {
           onChange(recipe.map((entry, i) => i === index ? { stockId: Number(event.target.value), quantity: 1 } : entry))
         }}>
-          {[...(item ? [item] : []), ...unused].map(choice => <option key={choice.id} value={choice.id} translate="no">{choice.name}</option>)}
-        </select>
-        <Input aria-label="Quantity per item" type="number" min={item?.unit === 'pcs' ? 1 : 0.001} max={100000} step={item?.unit === 'pcs' ? 1 : 0.001}
-          required value={line.quantity || ''} onChange={event => {
-            onChange(recipe.map((entry, i) => i === index ? { ...entry, quantity: Number(event.target.value) } : entry))
-          }} />
-        <span className="text-xs text-muted-foreground">{item?.unit}</span>
-        <Button type="button" variant="ghost" size="icon-sm" className="text-destructive hover:text-destructive" aria-label="Remove ingredient" onClick={() => onChange(recipe.filter((_, i) => i !== index))}><X /></Button>
+          {[...(item ? [item] : []), ...unused].map(choice => <option key={choice.id} value={choice.id} disabled={!!stockCategory && choice.category?.trim().toLowerCase() !== stockCategory.toLowerCase()} translate="no">{choice.name}</option>)}
+        </Select>
+        <RecipeQuantity item={item} value={line.quantity} displayUnit={line.displayUnit} label={`Quantity per item${item ? ` (${unitLabel(item.unit)})` : ''}`}
+          onChange={quantity => onChange(recipe.map((entry, i) => i === index ? { ...entry, quantity } : entry))}
+          onUnitChange={displayUnit => onChange(recipe.map((entry, i) => i === index ? { ...entry, displayUnit } : entry))}
+        />
+        <Button type="button" variant="outline" size="icon-sm" className="border-destructive text-destructive hover:bg-destructive/10 hover:text-destructive" aria-label="Remove ingredient" onClick={() => onChange(recipe.filter((_, i) => i !== index))}><X /></Button>
       </div>
     })}
-    {stock.length === 0 && <p className="text-sm text-muted-foreground">Add ingredients and packaging on the Stock page first.</p>}
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <Button type="button" variant="outline" size="sm" disabled={!unused.length || recipe.length >= 50}
-        onClick={() => onChange([...recipe, { stockId: unused[0].id, quantity: 1 }])}><Plus />Add ingredient</Button>
-      {!!recipe.length && <span className="text-sm text-muted-foreground"><span>Recipe cost</span> {formatMoney(cost)}</span>}
-    </div>
+    {eligibleStock.length === 0 && <p className="text-sm text-muted-foreground">{stockCategory ? 'Set a stock item category to Add-on first.' : 'Add ingredients and packaging on the Stock page first.'}</p>}
+    {!!recipe.length && <p className="text-sm text-muted-foreground"><span>Recipe cost</span> {formatMoney(cost)}</p>}
   </fieldset>
 }
 
-export function StockPage({ stock, savePurchase }: {
+export function StockPage({ stock, savePurchase, saveEdit, removeItem, sharedItems = false }: {
   stock: StockItem[]
-  savePurchase: (id: number | null, input: { name: string; unit: Unit; quantity: number; cost: number }) => Promise<void>
+  sharedItems?: boolean
+  removeItem?: (id: number) => Promise<void>
+  saveEdit: (id: number, input: { name: string; category?: string; density?: number | null; unit: Unit; quantity?: number; expectedQuantity?: number }) => Promise<void>
+  savePurchase: (id: number | null, input: { name: string; category?: string; density?: number | null; unit: Unit; packSize: number; packCount: number; cost: number }) => Promise<void>
 }) {
   const [search, setSearch] = useState('')
-  const visibleStock = stock.filter(item => item.name.toLowerCase().includes(search.trim().toLowerCase()))
+  const query = search.trim().toLowerCase()
+  const visibleStock = stock.filter(item => item.name.toLowerCase().includes(query) || (item.category || '').toLowerCase().includes(query))
+  const categories = Array.from(new Set(['Add-on', 'Supply', 'Ingredient', ...stock.map(item => item.category || '').filter(Boolean)]))
+  const [editing, setEditing] = useState(false)
+  const [onHand, setOnHand] = useState('')
   const [open, setOpen] = useState(false)
   const [selected, setSelected] = useState<StockItem | null>(null)
   const [name, setName] = useState('')
+  const [category, setCategory] = useState('')
   const [unit, setUnit] = useState<Unit>('pcs')
-  const [quantity, setQuantity] = useState('')
+  const [density, setDensity] = useState('')
+  const [packSize, setPackSize] = useState('')
+  const [packCount, setPackCount] = useState('1')
   const [cost, setCost] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [removing, setRemoving] = useState<StockItem | null>(null)
+
+  async function confirmRemoval() {
+    if (!removeItem || !removing || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      await removeItem(removing.id)
+      setRemoving(null)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not remove stock item')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   function startPurchase(item: StockItem | null) {
+    setEditing(false)
     setSelected(item)
     setName(item?.name ?? '')
+    setCategory(item?.category || '')
     setUnit(item?.unit ?? 'pcs')
-    setQuantity('')
+    setDensity(item?.density == null ? '' : String(item.density))
+    setPackSize(item?.lastPurchase.packSize?.toString() ?? '')
+    setPackCount('1')
     setCost('')
     setError('')
     setOpen(true)
+  }
+
+  function startEdit(item: StockItem) {
+    startPurchase(item)
+    setEditing(true)
+    setOnHand(String(item.quantity))
   }
 
   async function submit(event: FormEvent) {
@@ -90,7 +133,13 @@ export function StockPage({ stock, savePurchase }: {
     setBusy(true)
     setError('')
     try {
-      await savePurchase(selected?.id ?? null, { name, unit, quantity: Number(quantity), cost: Math.round(Number(cost) * 100) })
+      if (editing && selected) {
+        const quantity = Number(onHand)
+        await saveEdit(selected.id, {
+          name, category: category.trim(), unit, density: unit === 'pcs' || density === '' ? null : Number(density),
+          ...(quantity === selected.quantity ? {} : { quantity, expectedQuantity: selected.quantity }),
+        })
+      } else await savePurchase(selected?.id ?? null, { name, category: category.trim(), unit, density: unit === 'pcs' || density === '' ? null : Number(density), packSize: Number(packSize), packCount: Number(packCount), cost: Math.round(Number(cost) * 100) })
       setOpen(false)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not save purchase')
@@ -106,43 +155,95 @@ export function StockPage({ stock, savePurchase }: {
         <Input type="search" aria-label="Search stock" placeholder="Search stock…"
           className="h-[calc(var(--radius-card)*2)] min-w-32 flex-1 rounded-full border-0 bg-background px-4 shadow-sm sm:w-60"
           value={search} onChange={event => setSearch(event.target.value)} />
-        <Button className="h-[calc(var(--radius-card)*2)] shrink-0 rounded-full" onClick={() => startPurchase(null)}><Plus />Add stock item</Button>
+        {!sharedItems && <Button className="h-[calc(var(--radius-card)*2)] shrink-0 rounded-full" onClick={() => startPurchase(null)}><Plus />Add stock item</Button>}
       </div>
     </div>
-    <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm">
-      {visibleStock.length ? <Table>
+    <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border">
+      <CardContent className="px-0">{visibleStock.length ? <Table>
         <TableHeader><TableRow>
-          <TableHead className="pl-inset">Stock item</TableHead>
-          <TableHead>On hand</TableHead>
-          <TableHead>Latest purchase</TableHead>
-          <TableHead className="text-right pr-inset">Actions</TableHead>
+          <TableHead className="w-[26%] first:pl-inset">Stock item</TableHead>
+          <TableHead className="w-[18%]">Category</TableHead>
+          <TableHead className="w-[16%]">On hand</TableHead>
+          <TableHead className="w-[26%]">Packs on hand</TableHead>
+          <TableHead className="w-[14%] text-right last:pr-inset">Actions</TableHead>
         </TableRow></TableHeader>
-        <TableBody>{visibleStock.map(item => <TableRow key={item.id}>
-          <TableCell className="pl-inset font-medium"><span translate="no">{item.name}</span></TableCell>
-          <TableCell className={item.quantity < 0 ? 'font-semibold text-destructive' : ''}>{formatQuantity.format(item.quantity)} {item.unit}</TableCell>
-          <TableCell>{formatQuantity.format(item.lastPurchase.quantity)} {item.unit} · {formatMoney(item.lastPurchase.cost)}</TableCell>
-          <TableCell className="pr-inset text-right"><Button variant="outline" size="sm" onClick={() => startPurchase(item)}>Restock</Button></TableCell>
-        </TableRow>)}</TableBody>
-      </Table> : <p className="p-inset text-sm text-muted-foreground">{stock.length ? 'No matching stock items' : 'Add ingredients and packaging to start tracking stock.'}</p>}
-    </Card>
-    <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value) }}>
-      <DialogContent aria-describedby={undefined} className="border-0">
-        <DialogHeader><DialogTitle>{selected ? 'Restock' : 'Add stock item'}</DialogTitle></DialogHeader>
-        <form className="space-y-inset" onSubmit={submit}>
-          {selected ? <p className="font-medium" translate="no">{selected.name}</p> : <>
-            <div className="space-y-2"><Label htmlFor="stock-name">Name</Label><Input id="stock-name" required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></div>
-            <div className="space-y-2"><Label htmlFor="stock-unit">Unit</Label><select id="stock-unit" className={selectStyle} value={unit} onChange={event => setUnit(event.target.value as Unit)}>
-              {units.map(value => <option key={value} value={value}>{value}</option>)}
-            </select></div>
-          </>}
-          <div className="grid grid-cols-2 gap-2">
-            <div className="space-y-2"><Label htmlFor="stock-quantity"><span>Purchase quantity</span> ({unit})</Label>
-              <Input id="stock-quantity" type="number" min={unit === 'pcs' ? 1 : 0.001} max={1000000000} step={unit === 'pcs' ? 1 : 0.001} required value={quantity} onChange={event => setQuantity(event.target.value)} />
+        <TableBody>{visibleStock.map(item => {
+          const packs = item.packs || []
+          const ungrouped = Math.max(0, Math.round((Math.max(0, item.quantity) - packs.reduce((sum, pack) => sum + pack.packSize * pack.packCount, 0)) * 1000) / 1000)
+          return <TableRow key={item.id}>
+          <TableCell className="font-medium first:pl-inset"><span translate="no">{item.name}</span></TableCell>
+          <TableCell>{item.category ? <span translate="no">{item.category}</span> : <span className="text-muted-foreground">Uncategorized</span>}</TableCell>
+          <TableCell className={item.quantity < 0 ? 'font-semibold text-destructive' : ''}>{formatQuantity.format(item.quantity)} {unitLabel(item.unit)}</TableCell>
+          <TableCell>
+            <div className="flex flex-wrap gap-x-2 gap-y-1">
+              {packs.map(pack => <span key={pack.packSize} className="whitespace-nowrap">{formatQuantity.format(pack.packCount)} × {formatQuantity.format(pack.packSize)} {unitLabel(item.unit)}</span>)}
+              {ungrouped > 0 && <span className="text-muted-foreground">{formatQuantity.format(ungrouped)} {unitLabel(item.unit)} <span>ungrouped</span></span>}
+              {item.quantity <= 0 && <span className="text-muted-foreground">—</span>}
             </div>
-            <div className="space-y-2"><Label htmlFor="stock-cost">Purchase cost (฿)</Label>
-              <Input id="stock-cost" type="number" min={0} max={1000000} step={0.01} required value={cost} onChange={event => setCost(event.target.value)} />
+          </TableCell>
+          <TableCell className="text-right last:pr-2">
+            <div className="flex justify-end gap-1">
+              <Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Edit ${item.name}`} title="Edit stock item" onClick={() => startEdit(item)}><SquarePen /></Button>
+              <Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Restock ${item.name}`} title="Restock" onClick={() => startPurchase(item)}><PackagePlus /></Button>
+              {removeItem && <Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${item.name}`} title="Remove stock item" onClick={() => { setError(''); setRemoving(item) }}><Trash2 /></Button>}
+            </div>
+          </TableCell>
+        </TableRow>})}</TableBody>
+      </Table> : <p className="p-inset text-sm text-muted-foreground">{stock.length ? 'No matching stock items' : 'Add ingredients and packaging to start tracking stock.'}</p>}</CardContent>
+    </Card>
+    <Dialog open={!!removing} onOpenChange={value => { if (!value && !busy) setRemoving(null) }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Remove stock item?</DialogTitle>
+          <DialogDescription><span translate="no">{removing?.name}</span> will be removed from stock in every branch and unlinked from all menu and add-on recipes.</DialogDescription>
+        </DialogHeader>
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <DialogFooter>
+          <Button variant="outline" onClick={() => setRemoving(null)} disabled={busy}>Cancel</Button>
+          <Button variant="destructive" onClick={confirmRemoval} disabled={busy || !removeItem}>Remove</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value) }}>
+      <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-24pt)] overflow-y-auto">
+        <DialogHeader><DialogTitle>{editing ? 'Edit stock item' : selected ? 'Restock' : 'Add stock item'}</DialogTitle></DialogHeader>
+        <form className="space-y-inset" onSubmit={submit}>
+          {selected && (!editing || sharedItems) ? <p className="font-medium" translate="no">{selected.name}</p> : <>
+            <div className="space-y-2"><Label htmlFor="stock-name">Name</Label><Input id="stock-name" required maxLength={100} value={name} onChange={event => setName(event.target.value)} /></div>
+            <div className="space-y-2"><Label htmlFor="stock-category">Category <span className="text-muted-foreground">(optional)</span></Label><Select className="border border-input shadow-none" id="stock-category" value={category} onChange={event => setCategory(event.target.value)}><option value="">Uncategorized</option>{categories.map(category => <option key={category} value={category}>{category}</option>)}</Select></div>
+            <div className="space-y-2"><Label htmlFor="stock-unit">Unit</Label><Select className="border border-input shadow-none" id="stock-unit" value={unit} onChange={event => setUnit(event.target.value as Unit)}>
+              {units.map(value => <option key={value} value={value}>{unitLabel(value)}</option>)}
+            </Select></div>
+            {unit !== 'pcs' && <div className="space-y-2"><Label htmlFor="stock-density">Density (g/ml) <span className="text-muted-foreground">(optional)</span></Label><Input id="stock-density" type="number" min="0.001" max="1000" step="any" placeholder="Required for g ↔ ml conversion" value={density} onChange={event => setDensity(event.target.value)} /></div>}
+          </>}
+          {editing ? <>
+            <div className="space-y-2"><Label htmlFor="stock-on-hand">On hand</Label>
+              <Input id="stock-on-hand" type="number" min={-1000000000} max={1000000000} step={unit === 'pcs' ? 1 : 0.001} required value={onHand} onChange={event => setOnHand(event.target.value)} />
+            </div>
+            {unit !== selected?.unit && <p className="text-sm text-muted-foreground">Changing the unit keeps the existing numbers. Adjust the on-hand quantity if needed.</p>}
+            {selected && <section aria-labelledby="stock-latest-purchase" className="space-y-3 rounded-lg bg-muted/40 p-4">
+              <h3 id="stock-latest-purchase" className="text-sm font-medium">Latest purchase</h3>
+              <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+                {selected.lastPurchase.packSize !== undefined && <div className="space-y-1"><dt className="text-muted-foreground">Pack size</dt><dd>{formatQuantity.format(selected.lastPurchase.packSize)} {unitLabel(selected.unit)}</dd></div>}
+                {selected.lastPurchase.packCount !== undefined && <div className="space-y-1"><dt className="text-muted-foreground">Number of packs</dt><dd>{formatQuantity.format(selected.lastPurchase.packCount)}</dd></div>}
+                <div className="space-y-1"><dt className="text-muted-foreground">Total quantity</dt><dd>{formatQuantity.format(selected.lastPurchase.quantity)} {unitLabel(selected.unit)}</dd></div>
+                <div className="space-y-1"><dt className="text-muted-foreground">Total purchase cost (฿)</dt><dd>{formatMoney(selected.lastPurchase.cost)}</dd></div>
+              </dl>
+            </section>}
+          </> : <>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="space-y-2"><Label htmlFor="stock-pack-size"><span>Pack size</span> ({unitLabel(unit)})</Label>
+              <Input id="stock-pack-size" type="number" min={unit === 'pcs' ? 1 : 0.001} max={1000000000} step={unit === 'pcs' ? 1 : 0.001} required value={packSize} onChange={event => setPackSize(event.target.value)} />
+            </div>
+            <div className="space-y-2"><Label htmlFor="stock-pack-count">Number of packs</Label>
+              <Input id="stock-pack-count" type="number" min={1} max={1000000000} step={1} required value={packCount} onChange={event => setPackCount(event.target.value)} />
             </div>
           </div>
+          {Number(packSize) > 0 && Number(packCount) > 0 && <p className="text-sm text-muted-foreground"><span>Total quantity</span> {formatQuantity.format(Number(packSize) * Number(packCount))} {unitLabel(unit)}</p>}
+          <div className="space-y-2"><Label htmlFor="stock-cost">Total purchase cost (฿)</Label>
+            <Input id="stock-cost" type="number" min={0} max={1000000} step={0.01} required value={cost} onChange={event => setCost(event.target.value)} />
+          </div>
+          </>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={() => setOpen(false)}>Cancel</Button>

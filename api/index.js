@@ -1,14 +1,34 @@
+const { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, disconnectBranchDevices, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute } = require('../registers');
+const { expenseMutation } = require('../expenses');
+const { normalizeEmail, sessionCookie, sessionToken, selectedProfile, browserSessions, signInCookies, sessionDuration, sessionRenewalWindow } = require('../session-cookie');
 const crypto = require('node:crypto');
 const { Pool } = require('pg');
 const promptpayPayload = require('promptpay-qr');
 const QRCode = require('qrcode');
-const { promotionFields, validPromotion, promotionProductsAvailable } = require('../promotion');
+const { promotionsWithUsage, promotionFields, validPromotion, promotionProductsAvailable } = require('../promotion');
 const { tableState, tableMutation, productInOpenOrder, changesOrderProduct } = require('../tables');
 const { manualPayments, promptpayEnabled, validManualPayments } = require('../payment-methods');
-const { validSale, recordSale } = require('../sales');
-const { stockMutation, validRecipe } = require('../stock');
+const { validSale, recordSale, editSale } = require('../sales');
+const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('../stock');
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2, idleTimeoutMillis: 10000 });
+let emailStorage;
+async function ensureEmailStorage() {
+  emailStorage ||= (async () => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('opos-owner-email'))");
+      await client.query('ALTER TABLE pos_credentials ADD COLUMN IF NOT EXISTS email text');
+      await client.query('CREATE UNIQUE INDEX IF NOT EXISTS pos_credentials_email_unique ON pos_credentials (lower(email)) WHERE email IS NOT NULL');
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  })().catch(error => { emailStorage = undefined; throw error; });
+  await emailStorage;
+}
 const send = (res, status, value) => { res.status(status); res.setHeader('Cache-Control', 'no-store'); return res.json(value); };
 const hash = token => crypto.createHash('sha256').update(token).digest('hex');
 function checkPassword(password, stored) {
@@ -30,7 +50,7 @@ async function body(req) {
   return typeof value === 'string' ? JSON.parse(value || '{}') : value ?? {};
 }
 
-async function mutate(accountId, change) {
+async function mutateShop(accountId, change) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -47,6 +67,73 @@ async function mutate(accountId, change) {
   } finally { client.release(); }
 }
 
+let registerStorage;
+async function initializeRegisterStorage() {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('opos-register-storage'))");
+    await client.query('CREATE TABLE IF NOT EXISTS pos_registers (id integer PRIMARY KEY, payload jsonb NOT NULL)');
+    await client.query("INSERT INTO pos_registers (id, payload) VALUES (1, '{}') ON CONFLICT DO NOTHING");
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally { client.release(); }
+}
+// shortcut: lock one registry for pairing and PIN changes; split into indexed rows as the number of shops grows.
+async function withRegisters(change, write) {
+  registerStorage ||= initializeRegisterStorage().catch(error => { registerStorage = undefined; throw error; });
+  await registerStorage;
+  if (!write) {
+    const { rows } = await pool.query('SELECT payload FROM pos_registers WHERE id = 1');
+    return change(rows[0].payload, pool);
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query('SELECT payload FROM pos_registers WHERE id = 1 FOR UPDATE');
+    const registry = rows[0].payload;
+    const result = await change(registry, client);
+    if (result.save) await client.query('UPDATE pos_registers SET payload = $1 WHERE id = 1', [registry]);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally { client.release(); }
+}
+
+function runRegister(action, req, args) {
+  return withRegisters(async (data, db) => {
+    const accountId = ['unlock', 'access'].includes(action) && registerOwnerAccount(data, req);
+    let owner;
+    if (accountId) {
+      const sessions = browserSessions(req);
+      const tokens = [sessions.get(String(accountId)), sessions.get(undefined)].filter(Boolean).map(hash);
+      const { rowCount } = await db.query(
+        'SELECT 1 FROM pos_sessions WHERE account_id = $1 AND token_hash = ANY($2::text[]) AND expires_at > NOW()',
+        [accountId, tokens]
+      );
+      if (rowCount) owner = { id: accountId };
+    }
+    const result = registerMutation(data, action, req, args, true, owner);
+    if (result.device) {
+      const { rows } = await db.query(
+        `SELECT payload->>'shopName' AS "storeName",
+                CASE WHEN $2 = 'main' THEN COALESCE(NULLIF(payload->>'mainBranchName', ''), 'Main branch')
+                     ELSE (SELECT branch->>'name' FROM jsonb_array_elements(COALESCE(payload->'branches', '[]'::jsonb)) AS branch
+                           WHERE branch->>'id' = $2)
+                END AS "branchName"
+         FROM pos_state WHERE id = $1`,
+        [result.device.accountId, result.device.branchId]
+      );
+      if (rows[0]) Object.assign(result.value, rows[0]);
+    }
+    return result;
+  }, action !== 'access' && action !== 'status');
+}
+
 async function login(req, res) {
   const input = await body(req);
   const ip = String(req.headers['x-vercel-forwarded-for'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').slice(0, 128);
@@ -57,30 +144,55 @@ async function login(req, res) {
     const { rows } = await client.query('SELECT attempts, reset_at FROM pos_login_attempts WHERE ip = $1 FOR UPDATE', [ip]);
     const attempts = new Date(rows[0].reset_at).getTime() > Date.now() ? rows[0].attempts : 0;
     if (attempts >= 5) { await client.query('COMMIT'); return send(res, 429, { error: 'Too many attempts. Wait a minute.' }); }
-    const saved = await client.query('SELECT id, username, password_hash FROM pos_credentials WHERE lower(username) = lower($1)', [typeof input.username === 'string' ? input.username.trim() : '']);
-    const username = typeof input.username === 'string' ? input.username.trim() : '';
+    const saved = await client.query('SELECT id, username, password_hash FROM pos_credentials WHERE lower(username) = lower($1) OR lower(email) = lower($1)', [typeof input.username === 'string' ? input.username.trim().slice(0, 254) : '']);
     const password = typeof input.password === 'string' && input.password.length <= 1024 ? input.password : '';
-    if (!saved.rowCount || username.toLowerCase() !== saved.rows[0].username.toLowerCase() || !checkPassword(password, saved.rows[0].password_hash)) {
+    if (!saved.rowCount || !checkPassword(password, saved.rows[0].password_hash)) {
       await client.query('UPDATE pos_login_attempts SET attempts = $2, reset_at = NOW() + INTERVAL \'1 minute\' WHERE ip = $1', [ip, attempts + 1]);
       await client.query('COMMIT');
       return send(res, 401, { error: 'Wrong password' });
     }
     await client.query('DELETE FROM pos_login_attempts WHERE ip = $1', [ip]);
     const token = crypto.randomBytes(32).toString('hex');
-    await client.query('INSERT INTO pos_sessions (token_hash, expires_at, account_id) VALUES ($1, NOW() + INTERVAL \'12 hours\', $2)', [hash(token), saved.rows[0].id]);
+    await client.query('INSERT INTO pos_sessions (token_hash, expires_at, account_id) VALUES ($1, NOW() + $3 * INTERVAL \'1 second\', $2)', [hash(token), saved.rows[0].id, sessionDuration]);
     await client.query('COMMIT');
-    res.setHeader('Set-Cookie', `pos_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=43200`);
-    return send(res, 200, { ok: true });
+    res.setHeader('Set-Cookie', signInCookies(req, token, true, saved.rows[0].id, input.addProfile === true));
+    return send(res, 200, { ok: true, accountId: saved.rows[0].id });
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
   } finally { client.release(); }
 }
 
+async function shopProfiles(req, res) {
+  const browser = browserSessions(req);
+  const sessions = new Map(Array.from(browser, ([profile, token]) => [profile, hash(token)]));
+  if (!sessions.size) return send(res, 200, { profiles: [] });
+  const { rows } = await pool.query(
+    `SELECT c.id, c.username, COALESCE(s.payload->>'shopName', '') AS name, a.token_hash
+     FROM pos_sessions a JOIN pos_credentials c ON c.id = a.account_id JOIN pos_state s ON s.id = c.id
+     WHERE a.token_hash = ANY($1::text[]) AND a.expires_at > NOW() ORDER BY c.id`,
+    [[...sessions.values()]]
+  );
+  const profiles = new Map();
+  let legacy;
+  for (const { token_hash, ...profile } of rows) {
+    if (token_hash === sessions.get(String(profile.id))) profiles.set(profile.id, profile);
+    if (token_hash === sessions.get(undefined)) legacy = profile;
+  }
+  if (legacy && !profiles.has(legacy.id)) {
+    res.setHeader('Set-Cookie', sessionCookie(browser.get(undefined), true, legacy.id));
+    profiles.set(legacy.id, legacy);
+  }
+  return send(res, 200, { profiles: [...profiles.values()] });
+}
+
 async function signup(req, res) {
   const input = await body(req);
+  if (input?.acceptedTerms !== true) return send(res, 400, { error: 'Accept the OPOS terms of use to sign up' });
   const username = typeof input.username === 'string' ? input.username.trim() : '';
   const password = input.password;
+  const email = normalizeEmail(input.email);
+  if (!email) return send(res, 400, { error: 'Enter a valid email address' });
   if (!/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
   if (typeof password !== 'string' || password.length < 12 || password.length > 1024) return send(res, 400, { error: 'Password must be 12–1024 characters' });
   const ip = `signup:${String(req.headers['x-vercel-forwarded-for'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').slice(0, 121)}`;
@@ -92,14 +204,14 @@ async function signup(req, res) {
     const attempts = new Date(rows[0].reset_at).getTime() > Date.now() ? rows[0].attempts : 0;
     if (attempts >= 3) { await client.query('COMMIT'); return send(res, 429, { error: 'Too many sign-ups. Wait a minute.' }); }
     await client.query('UPDATE pos_login_attempts SET attempts = $2, reset_at = NOW() + INTERVAL \'1 minute\' WHERE ip = $1', [ip, attempts + 1]);
-    const account = await client.query('INSERT INTO pos_credentials (username, password_hash) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING id', [username, hashPassword(password)]);
-    if (!account.rowCount) { await client.query('COMMIT'); return send(res, 409, { error: 'Username already exists' }); }
+    const account = await client.query('INSERT INTO pos_credentials (username, email, password_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING id', [username, email, hashPassword(password)]);
+    if (!account.rowCount) { await client.query('COMMIT'); return send(res, 409, { error: 'Username or email already exists' }); }
     await client.query('INSERT INTO pos_state (id, payload) VALUES ($1, $2)', [account.rows[0].id, { products: [], sales: [], promotions: [] }]);
     const token = crypto.randomBytes(32).toString('hex');
-    await client.query('INSERT INTO pos_sessions (token_hash, expires_at, account_id) VALUES ($1, NOW() + INTERVAL \'12 hours\', $2)', [hash(token), account.rows[0].id]);
+    await client.query('INSERT INTO pos_sessions (token_hash, expires_at, account_id) VALUES ($1, NOW() + $3 * INTERVAL \'1 second\', $2)', [hash(token), account.rows[0].id, sessionDuration]);
     await client.query('COMMIT');
-    res.setHeader('Set-Cookie', `pos_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=43200`);
-    return send(res, 201, { ok: true });
+    res.setHeader('Set-Cookie', signInCookies(req, token, true, account.rows[0].id, false));
+    return send(res, 201, { ok: true, accountId: account.rows[0].id });
   } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
 }
 
@@ -108,91 +220,230 @@ module.exports = async function handler(req, res) {
     if (!process.env.DATABASE_URL) return send(res, 503, { error: 'Database not configured' });
     const origin = req.headers.origin;
     if (!['GET', 'HEAD'].includes(req.method) && origin && origin !== `https://${req.headers.host}`) return send(res, 403, { error: 'Invalid origin' });
-    const route = String(req.query.path || '').replace(/^\/+/, '');
-    if (route === 'login' && req.method === 'POST') return await login(req, res);
-    if (route === 'signup' && req.method === 'POST') return await signup(req, res);
-    const token = /(?:^|; )pos_session=([a-f0-9]{64})/.exec(req.headers.cookie || '')?.[1];
-    const session = token && await pool.query(
-      "SELECT account_id, expires_at <= NOW() + INTERVAL '11 hours' AS should_renew FROM pos_sessions WHERE token_hash = $1 AND expires_at > NOW()",
-      [hash(token)]
-    );
-    if (!session?.rowCount) return send(res, 401, { error: 'Sign in to continue' });
-    const accountId = session.rows[0].account_id;
-    if (route === 'logout' && req.method === 'POST') {
-      await pool.query('DELETE FROM pos_sessions WHERE token_hash = $1', [hash(token)]);
-      res.setHeader('Set-Cookie', 'pos_session=; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=0');
-      return send(res, 200, { ok: true });
-    }
-    if (session.rows[0].should_renew) {
-      const renewed = await pool.query(
-        "UPDATE pos_sessions SET expires_at = NOW() + INTERVAL '12 hours' WHERE token_hash = $1 AND expires_at > NOW() AND expires_at <= NOW() + INTERVAL '11 hours'",
-        [hash(token)]
+    let route = String(req.query.path || '').replace(/^\/+/, '');
+    if (['login', 'signup', 'settings'].includes(route)) await ensureEmailStorage();
+    const register = route.startsWith('register/');
+    let accountId, registerName, registerId, registerRole, input;
+    let branchId = req.headers['x-opos-branch'] || 'main';
+    const profile = selectedProfile(req);
+    const token = sessionToken(req, profile);
+    const readBody = async () => input ??= (await body(req)) ?? {};
+    if (register) {
+      route = route.slice('register/'.length);
+      const action = registerActions[`${req.method} ${route}`];
+      if (action) {
+        const args = req.method === 'POST' ? await readBody() : {};
+        const result = await runRegister(action, req, args);
+        return await sendRegisterResult(result, req, res, send, true, action === 'pair');
+      }
+      const access = await runRegister('access', req, {});
+      if (access.status !== 200) return send(res, access.status, access.value);
+      ({ accountId, branchId, registerName, registerId, registerRole } = access.value);
+      if (!canUseRegisterRoute(req.method, route, req.method === 'PATCH' ? await readBody() : undefined, registerRole)) {
+        return send(res, 403, { error: 'This action is unavailable for this device role' });
+      }
+    } else {
+      if (route === 'profiles' && req.method === 'GET') return await shopProfiles(req, res);
+      if (route === 'login' && req.method === 'POST') return await login(req, res);
+      if (route === 'signup' && req.method === 'POST') return await signup(req, res);
+      const session = token && await pool.query(
+        "SELECT account_id, expires_at <= NOW() + $2 * INTERVAL '1 second' AS should_renew FROM pos_sessions WHERE token_hash = $1 AND expires_at > NOW()",
+        [hash(token), sessionRenewalWindow]
       );
-      if (renewed.rowCount) res.setHeader('Set-Cookie', `pos_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=43200`);
+      if (!session?.rowCount || (profile && profile !== String(session.rows[0].account_id))) {
+        return send(res, 401, { error: 'Sign in to continue' });
+      }
+      accountId = session.rows[0].account_id;
+      if (route === 'logout' && req.method === 'POST') {
+        const sessions = browserSessions(req);
+        const keys = [sessions.get(undefined), sessions.get(String(accountId))].filter(Boolean).map(hash);
+        const { rows } = await pool.query(
+          'DELETE FROM pos_sessions WHERE account_id = $1 AND token_hash = ANY($2::text[]) RETURNING token_hash',
+          [accountId, keys]
+        );
+        const legacy = sessions.get(undefined);
+        const cookies = [sessionCookie('', true, accountId)];
+        if (legacy && rows.some(row => row.token_hash === hash(legacy))) cookies.push(sessionCookie('', true));
+        res.setHeader('Set-Cookie', cookies);
+        return send(res, 200, { ok: true });
+      }
+      if (session.rows[0].should_renew) {
+        const renewed = await pool.query(
+          "UPDATE pos_sessions SET expires_at = NOW() + $2 * INTERVAL '1 second' WHERE token_hash = $1 AND expires_at > NOW()",
+          [hash(token), sessionDuration]
+        );
+        if (!renewed.rowCount) return send(res, 401, { error: 'Sign in to continue' });
+        res.setHeader('Set-Cookie', sessionCookie(token, true, profile));
+      }
+      if (route === 'state' && req.headers['x-opos-profile'] === 'default') {
+        const cookie = sessionCookie(token, true, accountId);
+        res.setHeader('Set-Cookie', session.rows[0].should_renew ? [sessionCookie(token, true), cookie] : cookie);
+      }
     }
+    const branchEdit = /^branches\/([^/]+)$/.exec(route);
+    if (!register && (route === 'shop' || route === 'branches' || branchEdit || ownerRegisterActions[`${req.method} ${route}`])) {
+      if (branchEdit && req.method === 'DELETE') {
+        const { password } = await readBody();
+        const result = await withRegisters(async (registry, client) => {
+          const credentials = await client.query('SELECT password_hash FROM pos_credentials WHERE id = $1 FOR UPDATE', [accountId]);
+          if (typeof password !== 'string' || password.length > 1024 || !credentials.rowCount || !checkPassword(password, credentials.rows[0].password_hash)) {
+            return { status: 403, value: { error: 'Owner password is incorrect' } };
+          }
+          const state = await client.query('SELECT payload FROM pos_state WHERE id = $1 FOR UPDATE', [accountId]);
+          if (!state.rowCount) return { status: 404, value: { error: 'Shop not found' } };
+          const shop = state.rows[0].payload;
+          const result = archiveBranch(shop, branchEdit[1]);
+          if (result.save) {
+            disconnectBranchDevices(registry, accountId, branchEdit[1]);
+            await client.query('UPDATE pos_state SET payload = $1 WHERE id = $2', [shop, accountId]);
+          }
+          return result;
+        }, true);
+        return send(res, result.status, result.value);
+      }
+      if ((branchEdit && req.method === 'PATCH') || (route === 'branches' && req.method === 'POST')) {
+        const args = await readBody();
+        const result = await mutateShop(accountId, shop => saveBranchDetails(shop, branchEdit?.[1], args));
+        return send(res, result.status, result.value);
+      }
+      if (route === 'shop' && req.method === 'PUT') {
+        const args = await readBody();
+        const result = await mutateShop(accountId, shop => renameShop(shop, args.name));
+        return send(res, result.status, result.value);
+      }
+      if (route === 'shop' && req.method === 'GET') {
+        const { rows } = await pool.query('SELECT payload FROM pos_state WHERE id = $1', [accountId]);
+        if (!rows.length) return send(res, 404, { error: 'Shop not found' });
+        return send(res, 200, shopOverview(rows[0].payload));
+      }
+      const action = ownerRegisterActions[`${req.method} ${route}`];
+      if (!action) return send(res, 405, { error: 'Method not allowed' });
+      const args = req.method === 'GET' ? {} : await readBody();
+      const result = await withRegisters(async (data, db) => {
+        const { rows } = await db.query('SELECT payload FROM pos_state WHERE id = $1', [accountId]);
+        if (!rows.length) return { status: 404, value: { error: 'Shop not found' } };
+        return registerMutation(data, action, req, args, true, { id: accountId, branches: branchList(rows[0].payload) });
+      }, req.method !== 'GET');
+      return send(res, result.status, result.value);
+    }
+    if (branchId !== 'main' && (route.startsWith('products') || route.startsWith('promotions') || (route === 'stock' && req.method === 'POST'))) {
+      return send(res, 403, { error: 'Manage the shared menu, promotions and stock items from the main branch' });
+    }
+    const mutate = (change) => mutateShop(accountId, shop => {
+      const data = branchState(shop, branchId);
+      if (!data) return { status: 404, value: { error: 'Branch not found' } };
+      const result = change(data, shop);
+      if (result.save) saveBranch(shop, branchId, data);
+      return result;
+    });
+    if (route === 'session' && req.method === 'GET') return send(res, 200, { ok: true });
     if (route === 'settings' && req.method === 'GET') {
-      const { rows } = await pool.query('SELECT c.username, c.promptpay_id, s.payload FROM pos_credentials c JOIN pos_state s ON s.id = c.id WHERE c.id = $1', [accountId]);
-      return rows.length ? send(res, 200, { username: rows[0].username, promptpayId: rows[0].promptpay_id || '', promptpayEnabled: promptpayEnabled(rows[0].payload, rows[0].promptpay_id), manualPayments: manualPayments(rows[0].payload) }) : send(res, 503, { error: 'Login not configured' });
+      const { rows } = await pool.query('SELECT c.username, c.email, c.promptpay_id, s.payload FROM pos_credentials c JOIN pos_state s ON s.id = c.id WHERE c.id = $1', [accountId]);
+      if (!rows.length) return send(res, 503, { error: 'Login not configured' });
+      const data = branchState(rows[0].payload, branchId);
+      if (!data) return send(res, 404, { error: 'Branch not found' });
+      const recipient = branchId === 'main' ? rows[0].promptpay_id : data.promptpayId;
+      return send(res, 200, { username: rows[0].username, email: rows[0].email || '', promptpayId: recipient || '', promptpayEnabled: promptpayEnabled(data, recipient), manualPayments: manualPayments(data) });
     }
     if (route === 'settings' && req.method === 'PUT') {
-      const input = await body(req);
+      const input = await readBody();
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        const { rows } = await client.query('SELECT username, password_hash, promptpay_id FROM pos_credentials WHERE id = $1 FOR UPDATE', [accountId]);
+        const { rows } = await client.query('SELECT username, email, password_hash, promptpay_id FROM pos_credentials WHERE id = $1 FOR UPDATE', [accountId]);
         if (!rows.length) { await client.query('COMMIT'); return send(res, 503, { error: 'Login not configured' }); }
         const username = typeof input.username === 'string' ? input.username.trim() : rows[0].username;
+        const email = input.email === undefined ? rows[0].email : normalizeEmail(input.email);
+        if (input.email !== undefined && !email) { await client.query('ROLLBACK'); return send(res, 400, { error: 'Enter a valid email address' }); }
+        if (input.email !== undefined && email !== rows[0].email && (typeof input.currentPassword !== 'string' || input.currentPassword.length > 1024 || !checkPassword(input.currentPassword, rows[0].password_hash))) {
+          await client.query('ROLLBACK'); return send(res, 403, { error: 'Current password is incorrect' });
+        }
         if (!/^[A-Za-z0-9._-]{3,50}$/.test(username)) { await client.query('COMMIT'); return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' }); }
         if (input.promptpayEnabled !== undefined && typeof input.promptpayEnabled !== 'boolean') { await client.query('COMMIT'); return send(res, 400, { error: 'Choose whether PromptPay is enabled' }); }
         if (input.manualPayments !== undefined && !validManualPayments(input.manualPayments)) { await client.query('COMMIT'); return send(res, 400, { error: 'Enter up to 8 unique payment names of 1–30 characters' }); }
-        const promptpayId = input.promptpayId === undefined ? rows[0].promptpay_id : input.promptpayId;
-        if (promptpayId !== null && promptpayId !== '' && (typeof promptpayId !== 'string' || !/^(0\d{9}|\d{13})$/.test(promptpayId))) { await client.query('COMMIT'); return send(res, 400, { error: 'Enter a 10-digit phone or 13-digit PromptPay ID' }); }
         const state = await client.query('SELECT payload FROM pos_state WHERE id = $1 FOR UPDATE', [accountId]);
-        if (!state.rowCount) { await client.query('COMMIT'); return send(res, 503, { error: 'Database not initialized' }); }
-        const data = state.rows[0].payload;
+        const shop = state.rows[0]?.payload;
+        const data = shop && branchState(shop, branchId);
+        if (!data) { await client.query('COMMIT'); return send(res, 404, { error: 'Branch not found' }); }
+        const previousRecipient = branchId === 'main' ? rows[0].promptpay_id : data.promptpayId || null;
+        const promptpayId = input.promptpayId === undefined ? previousRecipient : input.promptpayId;
+        if (promptpayId !== null && promptpayId !== '' && (typeof promptpayId !== 'string' || !/^(0\d{9}|\d{13})$/.test(promptpayId))) { await client.query('COMMIT'); return send(res, 400, { error: 'Enter a 10-digit phone or 13-digit PromptPay ID' }); }
         if (input.promptpayEnabled !== undefined) data.promptpayEnabled = input.promptpayEnabled;
         if (input.manualPayments !== undefined) data.manualPayments = input.manualPayments.map(name => name.trim());
-        if (input.promptpayId !== undefined && !promptpayEnabled(data, rows[0].promptpay_id)) { await client.query('COMMIT'); return send(res, 409, { error: 'Enable PromptPay before setting its ID' }); }
+        if (input.promptpayId !== undefined && !promptpayEnabled(data, previousRecipient)) { await client.query('COMMIT'); return send(res, 409, { error: 'Enable PromptPay before setting its ID' }); }
         let passwordHash = rows[0].password_hash;
         if (input.newPassword !== undefined) {
           if (typeof input.currentPassword !== 'string' || !checkPassword(input.currentPassword, passwordHash)) { await client.query('COMMIT'); return send(res, 403, { error: 'Current password is incorrect' }); }
           if (typeof input.newPassword !== 'string' || input.newPassword.length < 12 || input.newPassword.length > 1024) { await client.query('COMMIT'); return send(res, 400, { error: 'New password must be 12–1024 characters' }); }
           passwordHash = hashPassword(input.newPassword);
         }
-        await client.query('UPDATE pos_credentials SET username = $1, password_hash = $2, promptpay_id = $3 WHERE id = $4', [username, passwordHash, promptpayId || null, accountId]);
-        if (input.promptpayEnabled !== undefined || input.manualPayments !== undefined) await client.query('UPDATE pos_state SET payload = $1 WHERE id = $2', [data, accountId]);
+        await client.query('UPDATE pos_credentials SET username = $1, password_hash = $2, promptpay_id = $3, email = $4 WHERE id = $5', [username, passwordHash, branchId === 'main' ? promptpayId || null : rows[0].promptpay_id, email, accountId]);
+        if (branchId !== 'main' && input.promptpayId !== undefined) data.promptpayId = promptpayId || null;
+        if (input.promptpayEnabled !== undefined || input.manualPayments !== undefined || (branchId !== 'main' && input.promptpayId !== undefined)) {
+          saveBranch(shop, branchId, data);
+          await client.query('UPDATE pos_state SET payload = $1 WHERE id = $2', [shop, accountId]);
+        }
         if (input.newPassword !== undefined) await client.query('DELETE FROM pos_sessions WHERE account_id = $1 AND token_hash <> $2', [accountId, hash(token)]);
         await client.query('COMMIT');
-        return send(res, 200, { username, promptpayId: promptpayId || '', promptpayEnabled: promptpayEnabled(data, promptpayId), manualPayments: manualPayments(data) });
-      } catch (error) { await client.query('ROLLBACK'); if (error.code === '23505') return send(res, 409, { error: 'Username already exists' }); throw error; } finally { client.release(); }
+        return send(res, 200, { username, email: email || '', promptpayId: promptpayId || '', promptpayEnabled: promptpayEnabled(data, promptpayId), manualPayments: manualPayments(data) });
+      } catch (error) { await client.query('ROLLBACK'); if (error.code === '23505') return send(res, 409, { error: 'Username or email already exists' }); throw error; } finally { client.release(); }
     }
     if (route === 'state' && req.method === 'GET') {
       const { rows } = await pool.query('SELECT s.payload, c.promptpay_id FROM pos_state s JOIN pos_credentials c ON c.id = s.id WHERE s.id = $1', [accountId]);
-      return rows.length ? send(res, 200, { accountId, ...tableState(rows[0].payload), stock: rows[0].payload.stock || [], promptpayEnabled: promptpayEnabled(rows[0].payload, rows[0].promptpay_id), promptpayConfigured: promptpayEnabled(rows[0].payload, rows[0].promptpay_id) && !!rows[0].promptpay_id, manualPayments: manualPayments(rows[0].payload), products: products(rows[0].payload), sales: sales(rows[0].payload), promotions: (rows[0].payload.promotions || []).filter(p => p.active !== false) }) : send(res, 503, { error: 'Database not initialized' });
+      const shop = rows[0]?.payload;
+      const data = shop && branchState(shop, branchId);
+      if (!data) return send(res, 404, { error: 'Branch not found' });
+      const recipient = branchId === 'main' ? rows[0].promptpay_id : data.promptpayId;
+      const catalog = products(data);
+      return send(res, 200, {
+        accountId, branchId, branchName: branchList(shop).find(branch => branch.id === branchId).name, registerName, registerId, registerRole,
+        ...tableState(data),
+        products: register && registerRole !== 'owner' ? catalog.map(({ recipe, addons, ...product }) => ({
+          ...product, addons: addons.map(({ name, price }) => ({ name, price })),
+        })).filter(product => !product.hidden) : catalog,
+        promotions: promotionsWithUsage(data, shopSales(shop)).filter(promotion => !register || registerRole === 'owner' || !promotion.hidden),
+        promptpayEnabled: promptpayEnabled(data, recipient),
+        promptpayConfigured: promptpayEnabled(data, recipient) && !!recipient,
+        manualPayments: manualPayments(data),
+        ...((!register || registerRole !== 'cashier') && { stock: stockWithPacks(data), sales: sales(data) }),
+        ...((!register || registerRole === 'owner') && { expenses: (data.expenses || []).filter(expense => expense.active !== false) }),
+      });
     }
     if (route === 'promptpay' && req.method === 'GET') {
       const amount = Number(req.query.amount);
       if (!Number.isSafeInteger(amount) || amount < 1 || amount > 100000000) return send(res, 400, { error: 'Invalid PromptPay amount' });
       const paymentSettings = (await pool.query('SELECT c.promptpay_id, s.payload FROM pos_credentials c JOIN pos_state s ON s.id = c.id WHERE c.id = $1', [accountId])).rows[0];
-      const recipient = paymentSettings?.promptpay_id || '';
-      if (!paymentSettings || !promptpayEnabled(paymentSettings.payload, recipient)) return send(res, 409, { error: 'Enable PromptPay in Settings first' });
+      const data = paymentSettings && branchState(paymentSettings.payload, branchId);
+      const recipient = (branchId === 'main' ? paymentSettings?.promptpay_id : data?.promptpayId) || '';
+      if (!data || !promptpayEnabled(data, recipient)) return send(res, 409, { error: 'Enable PromptPay in Settings first' });
       if (!/^(0\d{9}|\d{13})$/.test(recipient)) return send(res, 503, { error: 'PromptPay recipient not configured' });
       return send(res, 200, { qr: await QRCode.toDataURL(promptpayPayload(recipient, { amount: amount / 100 }), { width: 280, margin: 2 }) });
     }
-    if (req.method === 'POST' && (route === 'stock' || /^stock\/\d+\/restock$/.test(route))) {
-      const input = await body(req);
-      const result = await mutate(accountId, data => stockMutation(data, route, input));
+    const stockItemRoute = /^stock\/(\d+)$/.exec(route);
+    if (req.method === 'DELETE' && stockItemRoute) {
+      if (branchId !== 'main') return send(res, 403, { error: 'Remove stock items from the main branch' });
+      const result = await mutate(data => removeStockItem(data, Number(stockItemRoute[1])));
+      return send(res, result.status, result.value);
+    }
+    if ((req.method === 'POST' && (route === 'stock' || /^stock\/\d+\/restock$/.test(route))) || (req.method === 'PATCH' && /^stock\/\d+$/.test(route))) {
+      const input = await readBody();
+      const result = await mutate(data => stockMutation(data, route, input, branchId !== 'main' || registerRole === 'manager'));
       return send(res, result.status, result.value);
     }
     if (((route === 'restaurant' || route === 'tables/grid') && req.method === 'PUT') || ((route === 'tables' || /^tables\/\d+$/.test(route)) && ['POST', 'PATCH', 'DELETE'].includes(req.method))) {
-      const input = await body(req);
-      const result = await mutate(accountId, data => tableMutation(data, route, req.method, input));
+      const input = await readBody();
+      const result = await mutate(data => tableMutation(data, route, req.method, input));
+      return send(res, result.status, result.value);
+    }
+    if ((route === 'expenses' && req.method === 'POST') || (/^expenses\/\d+$/.test(route) && ['PUT', 'DELETE'].includes(req.method))) {
+      const input = await readBody();
+      const result = await mutate(data => expenseMutation(data, route, req.method, input));
       return send(res, result.status, result.value);
     }
     if (route === 'promotions' && req.method === 'POST') {
-      const input = await body(req);
+      const input = await readBody();
       if (!validPromotion(input)) return send(res, 400, { error: 'Enter a valid promotion name and value' });
-      const result = await mutate(accountId, data => {
+      const result = await mutate(data => {
         if (!promotionProductsAvailable(input, data.products)) return { status: 400, value: { error: 'Selected category or add-on unavailable' } };
         data.promotions ||= [];
         const id = Math.max(0, ...data.promotions.map(p => p.id)) + 1;
@@ -203,9 +454,9 @@ module.exports = async function handler(req, res) {
     }
     const promotionMatch = /^promotions\/(\d+)$/.exec(route);
     if (promotionMatch && req.method === 'PUT') {
-      const input = await body(req);
+      const input = await readBody();
       if (!validPromotion(input)) return send(res, 400, { error: 'Enter a valid promotion' });
-      const result = await mutate(accountId, data => {
+      const result = await mutate(data => {
         const promotion = (data.promotions || []).find(p => p.id === Number(promotionMatch[1]) && p.active !== false);
         if (!promotion) return { status: 404, value: { error: 'Promotion not found' } };
         if (!promotionProductsAvailable(input, data.products)) return { status: 400, value: { error: 'Selected category or add-on unavailable' } };
@@ -217,9 +468,9 @@ module.exports = async function handler(req, res) {
       return send(res, result.status, result.value);
     }
     if (promotionMatch && req.method === 'PATCH') {
-      const input = await body(req);
+      const input = await readBody();
       if (typeof input.hidden !== 'boolean') return send(res, 400, { error: 'Invalid visibility' });
-      const result = await mutate(accountId, data => {
+      const result = await mutate(data => {
         const promotion = (data.promotions || []).find(p => p.id === Number(promotionMatch[1]) && p.active !== false);
         if (!promotion) return { status: 404, value: { error: 'Promotion not found' } };
         promotion.hidden = input.hidden;
@@ -228,7 +479,7 @@ module.exports = async function handler(req, res) {
       return send(res, result.status, result.value);
     }
     if (promotionMatch && req.method === 'DELETE') {
-      const result = await mutate(accountId, data => {
+      const result = await mutate(data => {
         const promotion = (data.promotions || []).find(p => p.id === Number(promotionMatch[1]) && p.active !== false);
         if (!promotion) return { status: 404, value: { error: 'Promotion not found' } };
         promotion.active = false;
@@ -238,42 +489,42 @@ module.exports = async function handler(req, res) {
     }
     if (route === 'products/import' && req.method === 'POST') {
       const { parseMenuCsv, importMenuItems } = await import('../menu-import.mjs');
-      const payload = await body(req);
+      const payload = await readBody();
       let items;
       try { items = parseMenuCsv(payload?.csv); } catch (error) { return send(res, 400, { error: error.message }); }
-      const result = await mutate(accountId, data => {
+      const result = await mutate(data => {
         const value = importMenuItems(data, items);
         return { status: 200, value, save: value.added > 0 };
       });
       return send(res, result.status, result.value);
     }
     if (route === 'products' && req.method === 'POST') {
-      const p = await body(req);
+      const p = await readBody();
       if (!validProduct(p)) return send(res, 400, { error: 'Enter a valid product and add-ons' });
-      const result = await mutate(accountId, data => {
-        if (!validRecipe(data, p.recipe)) return { status: 400, value: { error: 'Enter valid recipe quantities and stock items' } };
+      const result = await mutate(data => {
+        if (!validProductRecipes(data, p)) return { status: 400, value: { error: 'Use valid recipe quantities; add-on stock must be in the Add-on category' } };
         const id = Math.max(0, ...data.products.map(p => p.id)) + 1;
-        data.products.push({ id, name: p.name.trim(), price: p.price, priority: p.priority || 'medium', recipe: p.recipe || [], addons: p.addons.map(a => ({ name: a.name.trim(), price: a.price })), category: p.category?.trim() || '', image: typeof p.image === 'string' ? p.image : '', active: true, hidden: false });
+        data.products.push({ id, name: p.name.trim(), price: p.price, priority: p.priority || 'medium', recipe: p.recipe || [], addons: p.addons.map(a => ({ name: a.name.trim(), price: a.price, recipe: a.recipe || [] })), category: p.category?.trim() || '', image: typeof p.image === 'string' ? p.image : '', active: true, hidden: false });
         return { status: 201, value: { id }, save: true };
       });
       return send(res, result.status, result.value);
     }
     const match = /^products\/(\d+)$/.exec(route);
     if (match && req.method === 'PUT') {
-      const p = await body(req);
+      const p = await readBody();
       if (!validProduct(p)) return send(res, 400, { error: 'Enter a valid product and add-ons' });
-      const result = await mutate(accountId, data => {
-        if (!validRecipe(data, p.recipe)) return { status: 400, value: { error: 'Enter valid recipe quantities and stock items' } };
+      const result = await mutate(data => {
         const current = data.products.find(p => p.id === Number(match[1]) && p.active);
         if (!current) return { status: 404, value: { error: 'Product not found' } };
+        if (!validProductRecipes(data, p, current)) return { status: 400, value: { error: 'Use valid recipe quantities; add-on stock must be in the Add-on category' } };
         if (changesOrderProduct(current, p) && productInOpenOrder(data, current.id)) return { status: 409, value: { error: 'Finish open table orders before changing this product' } };
-        Object.assign(current, { name: p.name.trim(), price: p.price, addons: p.addons.map(a => ({ name: a.name.trim(), price: a.price })), ...(p.category !== undefined ? { category: p.category.trim() } : {}), ...(p.priority !== undefined ? { priority: p.priority } : {}), ...(p.image !== undefined ? { image: p.image } : {}), ...(p.recipe !== undefined ? { recipe: p.recipe } : {}) });
+        Object.assign(current, { name: p.name.trim(), price: p.price, addons: p.addons.map(a => ({ name: a.name.trim(), price: a.price, recipe: a.recipe ?? current.addons?.find(addon => addon.name.toLowerCase() === a.name.trim().toLowerCase())?.recipe ?? [] })), ...(p.category !== undefined ? { category: p.category.trim() } : {}), ...(p.priority !== undefined ? { priority: p.priority } : {}), ...(p.image !== undefined ? { image: p.image } : {}), ...(p.recipe !== undefined ? { recipe: p.recipe } : {}) });
         return { status: 200, value: { ok: true }, save: true };
       });
       return send(res, result.status, result.value);
     }
     if (match && req.method === 'DELETE') {
-      const result = await mutate(accountId, data => {
+      const result = await mutate(data => {
         const current = data.products.find(p => p.id === Number(match[1]) && p.active);
         if (!current) return { status: 404, value: { error: 'Product not found' } };
         if (productInOpenOrder(data, current.id)) return { status: 409, value: { error: 'Finish open table orders before changing this product' } };
@@ -283,9 +534,9 @@ module.exports = async function handler(req, res) {
       return send(res, result.status, result.value);
     }
     if (match && req.method === 'PATCH') {
-      const input = await body(req);
+      const input = await readBody();
       if (typeof input.hidden !== 'boolean') return send(res, 400, { error: 'Invalid visibility' });
-      const result = await mutate(accountId, data => {
+      const result = await mutate(data => {
         const current = data.products.find(p => p.id === Number(match[1]) && p.active);
         if (!current) return { status: 404, value: { error: 'Product not found' } };
         if (productInOpenOrder(data, current.id)) return { status: 409, value: { error: 'Finish open table orders before changing this product' } };
@@ -294,11 +545,17 @@ module.exports = async function handler(req, res) {
       });
       return send(res, result.status, result.value);
     }
+    const saleEdit = /^sales\/(\d+)$/.exec(route);
+    if (saleEdit && req.method === 'PATCH') {
+      const input = await readBody();
+      const result = await mutate(data => editSale(data, Number(saleEdit[1]), input));
+      return send(res, result.status, result.value);
+    }
     if (route === 'sales' && req.method === 'POST') {
-      const order = await body(req);
+      const order = await readBody();
       if (!validSale(order)) return send(res, 400, { error: 'Invalid sale' });
       const promptpayId = order.payment === 'cash' ? null : (await pool.query('SELECT promptpay_id FROM pos_credentials WHERE id = $1', [accountId])).rows[0]?.promptpay_id;
-      const result = await mutate(accountId, data => recordSale(data, order, promptpayId));
+      const result = await mutate((data, shop) => recordSale(data, order, branchId === 'main' ? promptpayId : data.promptpayId, shopSales(shop)));
       return send(res, result.status, result.value);
     }
     return send(res, 404, { error: 'Not found' });

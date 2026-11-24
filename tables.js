@@ -187,7 +187,8 @@ function releaseTable(table) {
   if (table) { table.guests = 0; table.openedAt = null; table.order = []; delete table.combinedTableIds; table.version += 1; }
 }
 
-const productInOpenOrder = (data, id) => tableState(data).tables.some(table => table.openedAt && table.order.some(item => item.id === id));
+const productInOpenOrder = (data, id) => tableState(data).tables.some(table => table.openedAt && table.order.some(item => item.id === id))
+  || (data.branches || []).some(branch => productInOpenOrder(branch, id));
 
 function changesOrderProduct(current, input) {
   const addons = current.addons || [];
