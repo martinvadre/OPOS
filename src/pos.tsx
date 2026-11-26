@@ -87,7 +87,7 @@ function savedReportRange() {
   const fallback = { from: today, to: today }
   try {
     const saved = JSON.parse(localStorage.getItem('opos-report-range-v2') || 'null')
-    if (saved?.preset === 'today') return fallback
+    if (saved?.selectedOn !== today) return fallback
     const validDay = (day: unknown) => typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) && dateKey(new Date(`${day}T12:00:00`)) === day
     if (validDay(saved?.from) && validDay(saved?.to) && saved.to <= today && dayCount(saved.from, saved.to) >= 1 && dayCount(saved.from, saved.to) <= 366) return { from: saved.from as string, to: saved.to as string }
   } catch { /* Use the default range if the saved preference is invalid. */ }
@@ -225,6 +225,7 @@ export function App() {
   const [expandedSaleId, setExpandedSaleId] = useState<number | null>(null)
   const [renderedSaleId, setRenderedSaleId] = useState<number | null>(null)
   const collapseSaleTimer = useRef<number | null>(null)
+  const [today, setToday] = useState(() => dateKey(new Date()))
   const [reportRange, setReportRange] = useState(savedReportRange)
   const { from: reportFrom, to: reportTo } = reportRange
   const [draftFrom, setDraftFrom] = useState(reportFrom)
@@ -290,7 +291,33 @@ export function App() {
   useEffect(() => { if (!registerMode) localStorage.setItem('iaun-tab', tab) }, [registerMode, tab])
   useEffect(() => { localStorage.setItem('opos-language', language); return applyLanguage(language) }, [language])
   useEffect(() => { if (reportView) localStorage.setItem('iaun-report-view', reportView); else localStorage.removeItem('iaun-report-view') }, [reportView])
-  useEffect(() => { const today = dateKey(new Date()); localStorage.setItem('opos-report-range-v2', JSON.stringify({ ...reportRange, preset: reportRange.from === today && reportRange.to === today ? 'today' : 'custom' })) }, [reportRange])
+  useEffect(() => {
+    localStorage.setItem('opos-report-range-v2', JSON.stringify({ ...reportRange, selectedOn: today }))
+  }, [reportRange, today])
+  useEffect(() => {
+    let timer: number
+    function checkDay() {
+      window.clearTimeout(timer)
+      const now = new Date()
+      const day = dateKey(now)
+      if (day !== today) {
+        setToday(day)
+        setReportRange({ from: day, to: day })
+        setDraftFrom(day)
+        setDraftTo(day)
+        setDateAnchor(null)
+        setCalendarMonth(`${day.slice(0, 7)}-01`)
+      }
+      const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+      timer = window.setTimeout(checkDay, midnight.getTime() - now.getTime())
+    }
+    checkDay()
+    document.addEventListener('visibilitychange', checkDay)
+    return () => {
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', checkDay)
+    }
+  }, [today])
   useEffect(() => { if (accountId !== null && activeTableId === null) localStorage.setItem(`iaun-cart:${accountId}`, JSON.stringify(cart)) }, [cart, accountId, activeTableId])
   useEffect(() => {
     if (!authenticated) return
@@ -689,14 +716,18 @@ export function App() {
   const chartSales = reportDays === 1 ? Array.from({ length: 24 }, (_, hour) => { const bills = filteredSales.filter(sale => new Date(sale.date).getHours() === hour); return { day: `${String(hour).padStart(2, '0')}:00`, total: bills.reduce((sum, sale) => sum + sale.total, 0), bills: bills.length } }) : dailySales
   const changePercent = priorSum ? ((saleSum - priorSum) / priorSum) * 100 : null
   const menuRows = Array.from(activeSales.filter(sale => { const day = dateKey(new Date(sale.date)); return validReportRange && day >= reportFrom && day <= reportTo }).flatMap(sale => sale.items).reduce((rows, item) => { const row = rows.get(item.id) || { id: item.id, name: item.name, quantity: 0, gross: 0 }; row.quantity += item.quantity; row.gross += item.price * item.quantity; rows.set(item.id, row); return rows }, new Map<number, { id: number; name: string; quantity: number; gross: number }>()).values()).sort((a, b) => b.quantity - a.quantity || b.gross - a.gross)
-  const today = dateKey(new Date())
   const monthDate = new Date(`${calendarMonth}T12:00:00`)
   const monthLength = new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 0).getDate()
   function selectReportDay(day: string) {
     if (!dateAnchor) { setDateAnchor(day); setDraftFrom(day); setDraftTo(day) }
     else { setDraftFrom(day < dateAnchor ? day : dateAnchor); setDraftTo(day > dateAnchor ? day : dateAnchor); setDateAnchor(null) }
   }
-  function setReportPreset(days: number) { setDraftTo(today); setDraftFrom(shiftDate(today, 1 - days)); setDateAnchor(null) }
+  const reportPresets = [
+    { label: 'Today', from: today, to: today },
+    { label: 'Yesterday', from: shiftDate(today, -1), to: shiftDate(today, -1) },
+    { label: '7 days', from: shiftDate(today, -6), to: today },
+    { label: '14 days', from: shiftDate(today, -13), to: today },
+  ]
   function exportReport() {
     const escape = (value: string | number) => { const text = String(value); const safe = /^[=+\-@]/.test(text) ? `'${text}` : text; return `"${safe.replaceAll('"', '""')}"` }
     const rows = [['Date', 'Sale', 'Items', 'Subtotal (THB)', 'Discount (THB)', 'Total (THB)', 'Payment', 'Status'], ...sortedSales.filter(sale => !sale.voidedAt).map(sale => [sale.date, sale.id, sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join('; '), ((sale.total + (sale.discount || 0)) / 100).toFixed(2), ((sale.discount || 0) / 100).toFixed(2), (sale.total / 100).toFixed(2), paymentLabel(sale.payment), sale.editedAt ? 'Edited' : ''])]
@@ -857,7 +888,15 @@ export function App() {
     <Popover.Root open={datePickerOpen} onOpenChange={open => { setDatePickerOpen(open); if (open) { setDraftFrom(reportFrom); setDraftTo(reportTo); setDateAnchor(null); setCalendarMonth(`${reportTo.slice(0, 7)}-01`) } }}>
                     <Popover.Trigger asChild><Button variant="outline" className="h-[calc(var(--radius-card)*2)] w-full justify-start gap-3 rounded-full border-0 bg-background text-foreground shadow-sm sm:w-auto"><CalendarDays className="text-primary-ink" />{new Date(`${reportFrom}T12:00:00`).toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}{reportFrom !== reportTo && ` – ${new Date(`${reportTo}T12:00:00`).toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`}</Button></Popover.Trigger>
                     <Popover.Portal><Popover.Content align="end" sideOffset={8} className="z-50 w-[min(330pt,calc(100vw-24pt))] rounded-card bg-background p-inset shadow-xl outline-none">
-                      <div className="mb-4 grid grid-cols-4 gap-2">{[['Today', 1], ['Yesterday', -1], ['7 days', 7], ['14 days', 14]].map(([label, days]) => <Button key={label} variant="outline" size="sm" className="min-w-0 px-1 text-xs" onClick={() => { if (days === -1) { const yesterday = shiftDate(today, -1); setDraftFrom(yesterday); setDraftTo(yesterday); setDateAnchor(null) } else setReportPreset(Number(days)) }}>{label}</Button>)}</div>
+                      <div className="mb-4 grid grid-cols-4 gap-2">{reportPresets.map(({ label, from, to }) => {
+                        const selected = draftFrom === from && draftTo === to
+                        return <Button key={label} variant={selected ? 'default' : 'outline'} aria-pressed={selected} size="sm" className="min-w-0 px-1 text-xs" onClick={() => {
+                          setDraftFrom(from)
+                          setDraftTo(to)
+                          setDateAnchor(null)
+                          setCalendarMonth(`${to.slice(0, 7)}-01`)
+                        }}>{label}</Button>
+                      })}</div>
                       <div className="mb-3 flex items-center justify-between"><Button variant="ghost" size="icon-sm" aria-label="Previous month" onClick={() => setCalendarMonth(dateKey(new Date(monthDate.getFullYear(), monthDate.getMonth() - 1, 1)))}><ChevronLeft /></Button><strong className="text-sm">{monthDate.toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { month: 'long', year: 'numeric' })}</strong><Button variant="ghost" size="icon-sm" aria-label="Next month" onClick={() => setCalendarMonth(dateKey(new Date(monthDate.getFullYear(), monthDate.getMonth() + 1, 1)))}><ChevronRight /></Button></div>
                       <div className="grid grid-cols-7 text-center text-xs text-muted-foreground">{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => <span key={day} className="py-1">{day}</span>)}</div>
                       <div className="grid grid-cols-7 gap-y-1">{Array.from({ length: monthDate.getDay() + monthLength }, (_, index) => { const number = index - monthDate.getDay() + 1; if (number < 1) return <span key={index} />; const day = `${calendarMonth.slice(0, 7)}-${String(number).padStart(2, '0')}`; const start = day === draftFrom; const end = day === draftTo; const middle = day > draftFrom && day < draftTo; return <button key={day} type="button" disabled={day > today} aria-label={new Date(`${day}T12:00:00`).toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} aria-pressed={day >= draftFrom && day <= draftTo} onClick={() => selectReportDay(day)} className={`relative flex h-8 items-center justify-center text-sm transition-colors disabled:text-muted-foreground/40 ${middle ? 'bg-primary/10 text-primary-ink' : 'hover:bg-muted'} ${start && !end ? 'before:absolute before:inset-y-0 before:right-0 before:w-1/2 before:bg-primary/10' : ''} ${end && !start ? 'before:absolute before:inset-y-0 before:left-0 before:w-1/2 before:bg-primary/10' : ''}`}><span className={`relative z-10 flex size-8 items-center justify-center rounded-full ${start || end ? 'bg-primary text-primary-foreground' : ''}`}>{number}</span></button> })}</div>
