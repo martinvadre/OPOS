@@ -10,6 +10,7 @@
   "rewrites": [
     { "source": "/api/:path*", "destination": "/api/index?path=:path*" },
     { "source": "/manage", "destination": "/index.html" },
+    { "source": "/owner", "destination": "/index.html" },
     { "source": "/pos", "destination": "/index.html" }
   ]
 }

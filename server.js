@@ -1,4 +1,5 @@
-const { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute } = require('./registers');
+const { ownerRoute, normalizeCode, redeemCode, activityType, recordActivity, accountPageSize, publicAccount } = require('./platform');
+const { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, pairedRegisterAccount, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute } = require('./registers');
 const { expenseMutation } = require('./expenses');
 const { normalizeEmail, sessionCookie, sessionToken, selectedProfile, browserSessions, signInCookies, sessionDuration, sessionRenewalWindow } = require('./session-cookie');
 const http = require('node:http');
@@ -70,6 +71,44 @@ function saveShop(id, next) {
   writeFile(accountFile(id, 'pos-data.json'), JSON.stringify(next, null, 2) + '\n');
   shops.set(id, next);
 }
+const platformCodesFile = path.join(dataDir, 'opos-platform-codes.json');
+const readCodes = () => fs.existsSync(platformCodesFile) ? JSON.parse(fs.readFileSync(platformCodesFile, 'utf8')) : [];
+const saveCodes = codes => writeFile(platformCodesFile, JSON.stringify(codes));
+const suspended = id => shops.get(id)?.platformSuspended === true;
+const platform = {
+  accounts(term, page) {
+    const search = term.toLowerCase();
+    const accounts = [...shops].sort(([a], [b]) => b - a).map(([id, shop]) => publicAccount(id, credentials(id), shop))
+      .filter(account => [account.name, account.username, account.email, String(account.id)].some(value => value.toLowerCase().includes(search)));
+    return { accounts: accounts.slice(page * accountPageSize, (page + 1) * accountPageSize), hasNext: accounts.length > (page + 1) * accountPageSize };
+  },
+  suspend(id, value) {
+    if (!shops.has(id)) return false;
+    saveShop(id, { ...shops.get(id), platformSuspended: value });
+    return true;
+  },
+  codes() {
+    const counts = new Map();
+    for (const shop of shops.values()) {
+      for (const { code } of shop.platformOffers || []) counts.set(code, (counts.get(code) || 0) + 1);
+    }
+    return readCodes().sort((a, b) => a.code.localeCompare(b.code)).map(offer => ({ ...offer, redemptions: counts.get(offer.code) || 0 }));
+  },
+  createCode(offer) {
+    const codes = readCodes();
+    if (codes.some(({ code }) => offer.code === code)) return false;
+    saveCodes([...codes, offer]);
+    return true;
+  },
+  setCodeActive(code, active) {
+    const codes = readCodes();
+    const match = codes.find(offer => offer.code === code);
+    if (!match) return false;
+    match.active = active;
+    saveCodes(codes);
+    return true;
+  },
+};
 const tokenHash = token => crypto.createHash('sha256').update(token).digest('hex');
 const saveCredentials = (id, saved) => writeFile(accountFile(id, 'credentials.json'), JSON.stringify(saved) + '\n');
 const registerFile = path.join(dataDir, 'opos-registers.json');
@@ -80,6 +119,7 @@ function updateRegisters(action, req, input, secure, owner) {
       delete registry.devices[key];
     }
   }
+  if (suspended(owner?.id ?? pairedRegisterAccount(registry, req))) return { status: 403, value: { error: 'Shop access is suspended' } };
   if (action === 'unlock' || action === 'access') {
     const id = registerOwnerAccount(registry, req);
     if (id && accountDirectories.has(id)) {
@@ -119,6 +159,13 @@ async function handler(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   if (!['GET', 'HEAD'].includes(req.method) && !sameOrigin(req)) return send(res, 403, { error: 'Invalid origin' });
   const secure = !!req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
+  if (url.pathname.startsWith('/api/platform/')) {
+    const query = Object.fromEntries(url.searchParams);
+    const preview = process.env.POS_PREVIEW === '1' && req.socket.localAddress === '127.0.0.1'
+      && req.socket.remoteAddress === '127.0.0.1' && /^(127\.0\.0\.1|localhost)(:\d+)?$/.test(req.headers.host || '')
+      && !Object.keys(req.headers).some(name => name === 'forwarded' || name.startsWith('x-forwarded-'));
+    return await ownerRoute(req, res, url.pathname.slice('/api/platform/'.length), send, () => body(req), { ...platform, query }, !!req.socket.encrypted, preview);
+  }
   if (url.pathname === '/api/login' && req.method === 'POST') {
     const key = req.socket.remoteAddress;
     const recent = (attempts.get(key) || []).filter(t => Date.now() - t < 60000);
@@ -127,8 +174,10 @@ async function handler(req, res) {
     const email = normalizeEmail(input.email ?? input.username);
     const legacy = typeof input.username === 'string' ? input.username.trim().toLowerCase() : '';
     const password = typeof input.password === 'string' && input.password.length <= 1024 ? input.password : '';
-    const matches = [...accountDirectories.keys()].map(id => [id, credentials(id)]).filter(([, account]) =>
+    const verified = [...accountDirectories.keys()].map(id => [id, credentials(id)]).filter(([, account]) =>
       (email ? account.email?.toLowerCase() === email : !account.email && account.username.toLowerCase() === legacy) && checkPassword(password, account.passwordHash));
+    const matches = verified.filter(([id]) => !suspended(id));
+    if (verified.length && !matches.length) return send(res, 403, { error: 'Shop access is suspended' });
     if (!matches.length) { recent.push(Date.now()); attempts.set(key, recent); return send(res, 401, { error: 'Wrong email or password' }); }
     attempts.delete(key);
     const cookies = [];
@@ -137,6 +186,9 @@ async function handler(req, res) {
       const sessions = Object.fromEntries(Object.entries(saved.sessions || {}).filter(([, expires]) => expires > Date.now()));
       sessions[tokenHash(token)] = Date.now() + sessionDuration * 1000;
       saveCredentials(id, { ...saved, sessions });
+      const shop = structuredClone(shops.get(id));
+      recordActivity(shop, 'signin');
+      saveShop(id, shop);
       if (matches.length === 1) {
         res.setHeader('Set-Cookie', signInCookies(req, token, secure, id, input.addProfile === true));
       } else {
@@ -170,6 +222,7 @@ async function handler(req, res) {
     const accountId = Math.max(...accountDirectories.keys()) + 1;
     const token = crypto.randomBytes(32).toString('hex');
     const shop = { products: [], sales: [], promotions: [] };
+    recordActivity(shop, 'signup');
     fs.mkdirSync(accountsDir, { recursive: true, mode: 0o700 });
     const temporary = fs.mkdtempSync(path.join(accountsDir, '.signup-'));
     const directory = path.join(accountsDir, String(accountId));
@@ -193,6 +246,7 @@ async function handler(req, res) {
     const sessions = browserSessions(req);
     const now = Date.now();
     const profiles = [...shops].flatMap(([id, shop]) => {
+      if (suspended(id)) return [];
       const account = credentials(id);
       const token = sessions.get(String(id));
       const legacy = sessions.get(undefined);
@@ -252,6 +306,7 @@ async function handler(req, res) {
         res.setHeader('Set-Cookie', cookies);
         return send(res, 200, { ok: true });
       }
+      if (suspended(accountId)) return send(res, 403, { error: 'Shop access is suspended' });
       const cookies = [];
       if (account.sessions[sessionId] - now <= sessionRenewalWindow * 1000) {
         account.sessions[sessionId] = now + sessionDuration * 1000;
@@ -264,7 +319,19 @@ async function handler(req, res) {
     if (!['GET', 'HEAD'].includes(req.method)) requestBody ??= (await readBody()) ?? {};
     const shop = shops.get(accountId);
     if (!shop) return send(res, 404, { error: 'Shop not found' });
+    if (shop.platformSuspended === true) return send(res, 403, { error: 'Shop access is suspended' });
     const route = url.pathname.slice('/api/'.length);
+    if (!register && route === 'platform-offers') {
+      if (req.method === 'GET') return send(res, 200, { offers: shop.platformOffers || [] });
+      if (req.method === 'POST') {
+        const code = normalizeCode(requestBody.code);
+        if (!code) return send(res, 400, { error: 'Enter a valid OPOS code' });
+        const next = structuredClone(shop);
+        const result = redeemCode(next, readCodes().find(offer => offer.code === code));
+        if (result.save) saveShop(accountId, next);
+        return send(res, result.status, result.value);
+      }
+    }
     if (!register) {
       const branchEdit = /^branches\/([^/]+)$/.exec(route);
       if (branchEdit && req.method === 'DELETE') {
@@ -302,9 +369,14 @@ async function handler(req, res) {
     const data = branchState(shop, branchId);
     if (!data) return send(res, 404, { error: 'Branch not found' });
     const save = next => {
-      if (branchId === 'main') return saveShop(accountId, next);
+      const event = activityType(route, req.method);
+      if (branchId === 'main') {
+        recordActivity(next, event);
+        return saveShop(accountId, next);
+      }
       const nextShop = structuredClone(shop);
       saveBranch(nextShop, branchId, next);
+      recordActivity(nextShop, event);
       saveShop(accountId, nextShop);
     };
     const branchRecipient = () => branchId === 'main' ? promptpayId(accountId) : data.promptpayId || '';
@@ -525,7 +597,7 @@ async function handler(req, res) {
     res.writeHead(307, { Location: destination + url.search, 'Cache-Control': 'no-store' });
     return res.end();
   }
-  const file = ['/manage', '/manage/', '/pos', '/pos/'].includes(url.pathname) ? 'index.html' : /^\/assets\/[\w.-]+$/.test(url.pathname) ? url.pathname.slice(1) : null;
+  const file = ['/manage', '/manage/', '/pos', '/pos/', '/owner', '/owner/'].includes(url.pathname) ? 'index.html' : /^\/assets\/[\w.-]+$/.test(url.pathname) ? url.pathname.slice(1) : null;
   if (!file || !fs.existsSync(path.join(distDir, file))) return send(res, 404, { error: 'Not found' });
   res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   fs.createReadStream(path.join(distDir, file)).pipe(res);

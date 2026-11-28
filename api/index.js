@@ -1,4 +1,6 @@
-const { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, disconnectBranchDevices, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute } = require('../registers');
+const { ownerRoute, normalizeCode, activityType, recordActivity } = require('../platform');
+const { platformPostgres } = require('../platform-postgres');
+const { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, disconnectBranchDevices, pairedRegisterAccount, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute } = require('../registers');
 const { expenseMutation } = require('../expenses');
 const { normalizeEmail, sessionCookie, sessionToken, selectedProfile, browserSessions, signInCookies, sessionDuration, sessionRenewalWindow } = require('../session-cookie');
 const crypto = require('node:crypto');
@@ -12,6 +14,7 @@ const { validSale, recordSale, editSale } = require('../sales');
 const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('../stock');
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2, idleTimeoutMillis: 10000 });
+const platform = platformPostgres(pool);
 let emailStorage;
 async function ensureEmailStorage() {
   emailStorage ||= (async () => {
@@ -59,6 +62,10 @@ async function mutateShop(accountId, change) {
     const { rows } = await client.query('SELECT payload FROM pos_state WHERE id = $1 FOR UPDATE', [accountId]);
     if (!rows.length) { await client.query('COMMIT'); return { status: 503, value: { error: 'Database not initialized' } }; }
     const data = rows[0].payload;
+    if (data.platformSuspended === true) {
+      await client.query('COMMIT');
+      return { status: 403, value: { error: 'Shop access is suspended' } };
+    }
     const result = change(data);
     if (result.save) await client.query('UPDATE pos_state SET payload = $1 WHERE id = $2', [data, accountId]);
     await client.query('COMMIT');
@@ -107,7 +114,16 @@ async function withRegisters(change, write) {
 }
 
 function runRegister(action, req, args) {
+  const write = action !== 'access' && action !== 'status';
   return withRegisters(async (data, db) => {
+    const linked = pairedRegisterAccount(data, req);
+    if (linked) {
+      const { rows } = await db.query(
+        `SELECT payload->'platformSuspended' = 'true' AS suspended FROM pos_state WHERE id = $1${write ? ' FOR SHARE' : ''}`,
+        [linked]
+      );
+      if (rows[0]?.suspended) return { status: 403, value: { error: 'Shop access is suspended' } };
+    }
     const accountId = ['unlock', 'access'].includes(action) && registerOwnerAccount(data, req);
     let owner;
     if (accountId) {
@@ -133,7 +149,7 @@ function runRegister(action, req, args) {
       if (rows[0]) Object.assign(result.value, rows[0]);
     }
     return result;
-  }, action !== 'access' && action !== 'status');
+  }, write);
 }
 
 async function login(req, res) {
@@ -149,11 +165,20 @@ async function login(req, res) {
     const email = normalizeEmail(input.email ?? input.username);
     const legacy = typeof input.username === 'string' ? input.username.trim().slice(0, 254) : '';
     const saved = await client.query(
-      `SELECT id, password_hash FROM pos_credentials
-       WHERE lower(email) = $1 OR ($1 IS NULL AND email IS NULL AND lower(username) = lower($2))
-       ORDER BY id`, [email, legacy]);
+      `SELECT c.id, c.password_hash FROM pos_credentials c
+       WHERE lower(c.email) = $1 OR ($1 IS NULL AND c.email IS NULL AND lower(c.username) = lower($2))
+       ORDER BY c.id`, [email, legacy]);
     const password = typeof input.password === 'string' && input.password.length <= 1024 ? input.password : '';
-    const matches = saved.rows.filter(row => checkPassword(password, row.password_hash));
+    const verified = saved.rows.filter(row => checkPassword(password, row.password_hash));
+    const active = verified.length && await client.query(
+      "SELECT id FROM pos_state WHERE id = ANY($1::integer[]) AND payload->'platformSuspended' IS DISTINCT FROM 'true'::jsonb ORDER BY id FOR UPDATE",
+      [verified.map(row => row.id)]
+    );
+    const matches = active ? active.rows : [];
+    if (verified.length && !matches.length) {
+      await client.query('COMMIT');
+      return send(res, 403, { error: 'Shop access is suspended' });
+    }
     if (!matches.length) {
       await client.query('UPDATE pos_login_attempts SET attempts = $2, reset_at = NOW() + INTERVAL \'1 minute\' WHERE ip = $1', [ip, attempts + 1]);
       await client.query('COMMIT');
@@ -165,6 +190,12 @@ async function login(req, res) {
     for (const { id } of matches) {
       const token = crypto.randomBytes(32).toString('hex');
       await client.query('INSERT INTO pos_sessions (token_hash, expires_at, account_id) VALUES ($1, NOW() + $3 * INTERVAL \'1 second\', $2)', [hash(token), id, sessionDuration]);
+      await client.query(
+        `UPDATE pos_state SET payload = jsonb_set(payload, '{platformActivity}',
+           COALESCE(payload->'platformActivity', '{}') || jsonb_build_object('signin',
+             jsonb_build_object('count', COALESCE((payload#>>'{platformActivity,signin,count}')::bigint, 0) + 1, 'lastAt', clock_timestamp())))
+         WHERE id = $1`, [id]
+      );
       if (matches.length === 1) {
         singleStoreCookies = signInCookies(req, token, true, id, input.addProfile === true);
       } else {
@@ -188,7 +219,7 @@ async function shopProfiles(req, res) {
   const { rows } = await pool.query(
     `SELECT c.id, c.username, COALESCE(s.payload->>'shopName', '') AS name, s.payload->>'mainBranchName' AS main_branch, s.payload->'branches' AS branches, a.token_hash
      FROM pos_sessions a JOIN pos_credentials c ON c.id = a.account_id JOIN pos_state s ON s.id = c.id
-     WHERE a.token_hash = ANY($1::text[]) AND a.expires_at > NOW() ORDER BY c.id`,
+     WHERE a.token_hash = ANY($1::text[]) AND a.expires_at > NOW() AND s.payload->'platformSuspended' IS DISTINCT FROM 'true'::jsonb ORDER BY c.id`,
     [[...sessions.values()]]
   );
   const profiles = new Map();
@@ -232,7 +263,9 @@ async function signup(req, res) {
     }
     const account = await client.query('INSERT INTO pos_credentials (username, email, password_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING id', [username, email, hashPassword(password)]);
     if (!account.rowCount) { await client.query('COMMIT'); return send(res, 409, { error: 'Username or email already exists' }); }
-    await client.query('INSERT INTO pos_state (id, payload) VALUES ($1, $2)', [account.rows[0].id, { products: [], sales: [], promotions: [] }]);
+    const shop = { products: [], sales: [], promotions: [] };
+    recordActivity(shop, 'signup');
+    await client.query('INSERT INTO pos_state (id, payload) VALUES ($1, $2)', [account.rows[0].id, shop]);
     const token = crypto.randomBytes(32).toString('hex');
     await client.query('INSERT INTO pos_sessions (token_hash, expires_at, account_id) VALUES ($1, NOW() + $3 * INTERVAL \'1 second\', $2)', [hash(token), account.rows[0].id, sessionDuration]);
     await client.query('COMMIT');
@@ -247,6 +280,7 @@ module.exports = async function handler(req, res) {
     const origin = req.headers.origin;
     if (!['GET', 'HEAD'].includes(req.method) && origin && origin !== `https://${req.headers.host}`) return send(res, 403, { error: 'Invalid origin' });
     let route = String(req.query.path || '').replace(/^\/+/, '');
+    if (route.startsWith('platform/')) return await ownerRoute(req, res, route.slice('platform/'.length), send, () => body(req), { ...platform, query: req.query }, true);
     if (['login', 'signup', 'settings'].includes(route)) await ensureEmailStorage();
     const register = route.startsWith('register/');
     let accountId, registerName, registerId, registerRole, input;
@@ -273,7 +307,7 @@ module.exports = async function handler(req, res) {
       if (route === 'login' && req.method === 'POST') return await login(req, res);
       if (route === 'signup' && req.method === 'POST') return await signup(req, res);
       const session = token && await pool.query(
-        "SELECT account_id, expires_at <= NOW() + $2 * INTERVAL '1 second' AS should_renew FROM pos_sessions WHERE token_hash = $1 AND expires_at > NOW()",
+        "SELECT account_id, expires_at <= NOW() + $2 * INTERVAL '1 second' AS should_renew, s.payload->'platformSuspended' = 'true' AS suspended FROM pos_sessions JOIN pos_state s ON s.id = account_id WHERE token_hash = $1 AND expires_at > NOW()",
         [hash(token), sessionRenewalWindow]
       );
       if (!session?.rowCount || (profile && profile !== String(session.rows[0].account_id))) {
@@ -293,6 +327,7 @@ module.exports = async function handler(req, res) {
         res.setHeader('Set-Cookie', cookies);
         return send(res, 200, { ok: true });
       }
+      if (session.rows[0].suspended) return send(res, 403, { error: 'Shop access is suspended' });
       if (session.rows[0].should_renew) {
         const renewed = await pool.query(
           "UPDATE pos_sessions SET expires_at = NOW() + $2 * INTERVAL '1 second' WHERE token_hash = $1 AND expires_at > NOW()",
@@ -304,6 +339,18 @@ module.exports = async function handler(req, res) {
       if (route === 'state' && req.headers['x-opos-profile'] === 'default') {
         const cookie = sessionCookie(token, true, accountId);
         res.setHeader('Set-Cookie', session.rows[0].should_renew ? [sessionCookie(token, true), cookie] : cookie);
+      }
+    }
+    if (!register && route === 'platform-offers') {
+      if (req.method === 'GET') {
+        const { rows } = await pool.query("SELECT payload->'platformOffers' AS offers FROM pos_state WHERE id = $1", [accountId]);
+        return send(res, 200, { offers: rows[0]?.offers || [] });
+      }
+      if (req.method === 'POST') {
+        const code = normalizeCode((await readBody()).code);
+        if (!code) return send(res, 400, { error: 'Enter a valid OPOS code' });
+        const result = await platform.redeem(accountId, code);
+        return send(res, result.status, result.value);
       }
     }
     const branchEdit = /^branches\/([^/]+)$/.exec(route);
@@ -318,6 +365,7 @@ module.exports = async function handler(req, res) {
           const state = await client.query('SELECT payload FROM pos_state WHERE id = $1 FOR UPDATE', [accountId]);
           if (!state.rowCount) return { status: 404, value: { error: 'Shop not found' } };
           const shop = state.rows[0].payload;
+          if (shop.platformSuspended === true) return { status: 403, value: { error: 'Shop access is suspended' } };
           const result = archiveBranch(shop, branchEdit[1]);
           if (result.save) {
             disconnectBranchDevices(registry, accountId, branchEdit[1]);
@@ -345,11 +393,13 @@ module.exports = async function handler(req, res) {
       const action = ownerRegisterActions[`${req.method} ${route}`];
       if (!action) return send(res, 405, { error: 'Method not allowed' });
       const args = req.method === 'GET' ? {} : await readBody();
+      const write = req.method !== 'GET';
       const result = await withRegisters(async (data, db) => {
-        const { rows } = await db.query('SELECT payload FROM pos_state WHERE id = $1', [accountId]);
+        const { rows } = await db.query(`SELECT payload FROM pos_state WHERE id = $1${write ? ' FOR SHARE' : ''}`, [accountId]);
         if (!rows.length) return { status: 404, value: { error: 'Shop not found' } };
+        if (rows[0].payload.platformSuspended === true) return { status: 403, value: { error: 'Shop access is suspended' } };
         return registerMutation(data, action, req, args, true, { id: accountId, branches: branchList(rows[0].payload) });
-      }, req.method !== 'GET');
+      }, write);
       return send(res, result.status, result.value);
     }
     if (branchId !== 'main' && (route.startsWith('products') || route.startsWith('promotions') || (route === 'stock' && req.method === 'POST'))) {
@@ -359,7 +409,10 @@ module.exports = async function handler(req, res) {
       const data = branchState(shop, branchId);
       if (!data) return { status: 404, value: { error: 'Branch not found' } };
       const result = change(data, shop);
-      if (result.save) saveBranch(shop, branchId, data);
+      if (result.save) {
+        saveBranch(shop, branchId, data);
+        recordActivity(shop, activityType(route, req.method));
+      }
       return result;
     });
     if (route === 'session' && req.method === 'GET') return send(res, 200, { ok: true });
@@ -393,6 +446,7 @@ module.exports = async function handler(req, res) {
         if (input.manualPayments !== undefined && !validManualPayments(input.manualPayments)) { await client.query('COMMIT'); return send(res, 400, { error: 'Enter up to 8 unique payment names of 1–30 characters' }); }
         const state = await client.query('SELECT payload FROM pos_state WHERE id = $1 FOR UPDATE', [accountId]);
         const shop = state.rows[0]?.payload;
+        if (shop?.platformSuspended === true) { await client.query('COMMIT'); return send(res, 403, { error: 'Shop access is suspended' }); }
         const data = shop && branchState(shop, branchId);
         if (!data) { await client.query('COMMIT'); return send(res, 404, { error: 'Branch not found' }); }
         const previousRecipient = branchId === 'main' ? rows[0].promptpay_id : data.promptpayId || null;

@@ -1,3 +1,4 @@
+import { PlatformOffers, platformActivityNotice } from './platform-offers'
 import { ShopSwitcher, type ShopProfile } from '@/shop-switcher'
 import { RegisterAccess, ShopManagement, type DeviceRole } from '@/register-access'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
@@ -937,7 +938,7 @@ export function App() {
                   <DialogContent className="max-w-[min(22rem,calc(100%-24pt))] sm:max-w-[22rem]">
                     <DialogHeader className="text-left">
                       <DialogTitle className="pr-9 text-base leading-7">Terms and conditions</DialogTitle>
-                      <DialogDescription>Use OPOS only for registers you’re authorized to manage. Keep your sign-in details private. OPOS uses a session cookie to keep you signed in.</DialogDescription>
+                      <DialogDescription>Use OPOS only for registers you’re authorized to manage. Keep your sign-in details private. OPOS uses a session cookie to keep you signed in. {platformActivityNotice}</DialogDescription>
                     </DialogHeader>
                   </DialogContent>
                 </Dialog>
@@ -1155,6 +1156,8 @@ export function App() {
                   <ShopManagement request={api} branchId={branchId} initialCode={pairingCode} />
                 </div>
                 <div className="space-y-inset">
+                  <PlatformOffers key={accountId} request={api} />
+                  <p className="text-sm text-muted-foreground">{platformActivityNotice}</p>
                   <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
                     <CardHeader className="px-0"><CardTitle>Email</CardTitle></CardHeader>
                     <CardContent className="px-0">

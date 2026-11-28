@@ -141,6 +141,10 @@ function pairedDevice(registry, req) {
   return device && registry.devices?.[hash(device)];
 }
 
+function pairedRegisterAccount(registry, req) {
+  return pairedDevice(registry, req)?.accountId;
+}
+
 function registerOwnerAccount(registry, req) {
   const entry = pairedDevice(registry, req);
   return entry?.role === 'owner' ? entry.accountId : undefined;
@@ -298,4 +302,4 @@ function canUseRegisterRoute(method, route, input, role) {
     || (method === 'DELETE' && (table || /^(stock|products|promotions|expenses)\/\d+$/.test(route)));
 }
 
-module.exports = { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, disconnectBranchDevices, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute };
+module.exports = { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, disconnectBranchDevices, pairedRegisterAccount, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute };

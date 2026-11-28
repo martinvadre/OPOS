@@ -1,10 +1,13 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './pos'
+import { PlatformOwner } from './platform-owner'
 import './index.css'
 
 const path = location.pathname.replace(/\/$/, '')
-if (path === '/manage' || path === '/pos') {
+if (path === '/owner') {
+  createRoot(document.getElementById('root')!).render(<React.StrictMode><PlatformOwner /></React.StrictMode>)
+} else if (path === '/manage' || path === '/pos') {
   createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>)
 } else {
   const destination = path === '/admin' ? '/manage' : '/pos'

@@ -14,3 +14,5 @@ dist/
 .opos-preview/
 
 opos-registers.json*
+
+opos-platform-codes.json*

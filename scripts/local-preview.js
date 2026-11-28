@@ -24,6 +24,7 @@ seed(path.join(demo, 'pos-data.json'), { shopName: 'Market demo', products: [], 
 process.env.POS_PREVIEW = '1';
 process.env.POS_DATA_DIR = dataDir;
 require('../server').listen(3000, '127.0.0.1', () => {
-  console.log('OPOS owner preview: http://127.0.0.1:3000/manage');
+  console.log('OPOS app owner preview: http://127.0.0.1:3000/owner');
+  console.log('OPOS shop preview: http://127.0.0.1:3000/manage');
   console.log('OPOS device preview: http://127.0.0.1:3000/pos');
 });
