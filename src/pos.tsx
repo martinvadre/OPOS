@@ -168,20 +168,17 @@ export function App() {
   const ownerAccess = !registerMode || deviceRole === 'owner'
   const currentBranchId = registerMode ? deviceBranchId : branchId
   const canEditCatalog = ownerAccess && currentBranchId === 'main'
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin')
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>(() => new URLSearchParams(location.search).has('new-store') ? 'signup' : 'signin')
   const [showStatusText, setShowStatusText] = useState(true)
   const [password, setPassword] = useState('')
   const [signupConfirm, setSignupConfirm] = useState('')
-  const [signupEmail, setSignupEmail] = useState('')
   const [acceptedTerms, setAcceptedTerms] = useState(false)
-  const [loginUsername, setLoginUsername] = useState('')
-  const [settingsUsername, setSettingsUsername] = useState('')
+  const [legacyLogin, setLegacyLogin] = useState(false)
+  const [loginEmail, setLoginEmail] = useState('')
   const [settingsEmail, setSettingsEmail] = useState('')
   const [editingEmail, setEditingEmail] = useState(false)
   const [emailPassword, setEmailPassword] = useState('')
   const emailBeforeEdit = useRef('')
-  const [editingUsername, setEditingUsername] = useState(false)
-  const usernameBeforeEdit = useRef('')
   const [promptpayId, setPromptpayId] = useState('')
   const [promptpayEnabled, setPromptpayEnabled] = useState(false)
   const [editingPromptpay, setEditingPromptpay] = useState(false)
@@ -365,6 +362,7 @@ export function App() {
   }
   async function checkStartupSession() {
     setStartupFailed(false)
+    if (!registerMode && new URLSearchParams(location.search).has('new-store')) { setAuthenticated(false); return }
     try {
       await refresh().catch(async cause => {
         if (!registerMode && cause instanceof ApiError && cause.status === 404 && branchId !== 'main') {
@@ -432,8 +430,8 @@ export function App() {
     event.preventDefault()
     setBusy(true)
     try {
-      const { accountId } = await api<{ accountId: number }>('login', 'POST', { username: loginUsername, password })
-      if (branchId !== 'main') return selectProfile(accountId)
+      const { accountId } = await api<{ accountId: number }>('login', 'POST', { ...(legacyLogin ? { username: loginEmail } : { email: loginEmail }), password })
+      if (branchId !== 'main' || new URLSearchParams(location.search).has('new-store')) return selectProfile(accountId)
       rememberProfile(String(accountId))
       setPassword('')
       setNotice(null)
@@ -449,8 +447,8 @@ export function App() {
     if (password !== signupConfirm) return error('Passwords do not match')
     setBusy(true)
     try {
-      const { accountId } = await api<{ accountId: number }>('signup', 'POST', { username: loginUsername, email: signupEmail, password, acceptedTerms })
-      if (branchId !== 'main') return selectProfile(accountId)
+      const { accountId } = await api<{ accountId: number }>('signup', 'POST', { email: loginEmail, password, acceptedTerms })
+      if (branchId !== 'main' || new URLSearchParams(location.search).has('new-store')) return selectProfile(accountId)
       rememberProfile(String(accountId))
       setPassword('')
       setSignupConfirm('')
@@ -462,8 +460,8 @@ export function App() {
     catch (cause) { error(cause) }
     finally { setBusy(false) }
   }
-  async function addShopProfile(username: string, password: string) {
-    const { accountId } = await api<{ accountId: number }>('login', 'POST', { username, password, addProfile: true })
+  async function addShopProfile(email: string, password: string) {
+    const { accountId } = await api<{ accountId: number }>('login', 'POST', { email, password, addProfile: true })
     selectProfile(accountId, true)
   }
 
@@ -481,8 +479,8 @@ export function App() {
 
   useEffect(() => {
     if (registerMode || !authenticated || tab !== 'settings') return
-    setSettingsLoaded(false); setEditingUsername(false); setEditingPromptpay(false); setEditingEmail(false); setEmailPassword('')
-    api<{ username: string; email?: string; promptpayId?: string; promptpayEnabled?: boolean; manualPayments?: string[] }>('settings').then(result => { setSettingsUsername(result.username); setSettingsEmail(result.email || ''); setPromptpayId(result.promptpayId || ''); setPromptpayEnabled(!!result.promptpayEnabled); setManualPayments(result.manualPayments || ['Scan', 'EDC']); setManualPaymentDraft(result.manualPayments || ['Scan', 'EDC']); setSettingsLoaded(true) }).catch(error)
+    setSettingsLoaded(false); setEditingPromptpay(false); setEditingEmail(false); setEmailPassword('')
+    api<{ email?: string; promptpayId?: string; promptpayEnabled?: boolean; manualPayments?: string[] }>('settings').then(result => { setSettingsEmail(result.email || ''); setPromptpayId(result.promptpayId || ''); setPromptpayEnabled(!!result.promptpayEnabled); setManualPayments(result.manualPayments || ['Scan', 'EDC']); setManualPaymentDraft(result.manualPayments || ['Scan', 'EDC']); setSettingsLoaded(true) }).catch(error)
   }, [registerMode, authenticated, tab])
   function selectTab(next: Tab) {
     const destination = new URL(location.href)
@@ -498,18 +496,6 @@ export function App() {
     setBusy(true)
     try { await api('restaurant', 'PUT', { enabled }); await refresh() }
     catch (cause) { error(cause) }
-    finally { setBusy(false) }
-  }
-  async function saveUsername(event: FormEvent) {
-    event.preventDefault()
-    if (!editingUsername) { usernameBeforeEdit.current = settingsUsername; setEditingUsername(true); return }
-    setBusy(true)
-    try {
-      const result = await api<{ username: string }>('settings', 'PUT', { username: settingsUsername })
-      setSettingsUsername(result.username)
-      setEditingUsername(false)
-      setNotice({ text: 'Username updated', error: false })
-    } catch (cause) { error(cause) }
     finally { setBusy(false) }
   }
   async function saveEmail(event: FormEvent) {
@@ -938,9 +924,9 @@ export function App() {
         </CardHeader>
         <CardContent>
           <form onSubmit={authMode === 'signin' ? login : signup} className="space-y-4">
-            <div className="space-y-2"><Label htmlFor="username">{authMode === 'signin' ? 'Email or username' : 'Username'}</Label><Input id="username" autoComplete="username" autoCapitalize="none" spellCheck={false} value={loginUsername} onChange={event => setLoginUsername(event.target.value)} minLength={authMode === 'signup' ? 3 : undefined} maxLength={authMode === 'signup' ? 50 : 254} pattern={authMode === 'signup' ? '[A-Za-z0-9._-]+' : undefined} required /></div>
-            {authMode === 'signup' && <div className="space-y-2"><Label htmlFor="signup-email">Email</Label><Input id="signup-email" type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254} value={signupEmail} onChange={event => setSignupEmail(event.target.value)} required /></div>}
+            <div className="space-y-2"><Label htmlFor="login-email">{legacyLogin && authMode === 'signin' ? 'Legacy username' : 'Email'}</Label><Input id="login-email" type={legacyLogin && authMode === 'signin' ? 'text' : 'email'} autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={254} value={loginEmail} onChange={event => setLoginEmail(event.target.value)} required /></div>
             <div className="space-y-2"><Label htmlFor="password">Password</Label><Input id="password" type="password" autoComplete={authMode === 'signin' ? 'current-password' : 'new-password'} value={password} onChange={event => setPassword(event.target.value)} minLength={authMode === 'signup' ? 12 : undefined} required /></div>
+            {authMode === 'signup' && <p className="text-sm text-muted-foreground">To create another store with the same email, use your existing store password.</p>}
             {authMode === 'signup' && <div className="space-y-2"><Label htmlFor="signup-confirm">Confirm password</Label><Input id="signup-confirm" type="password" autoComplete="new-password" value={signupConfirm} onChange={event => setSignupConfirm(event.target.value)} minLength={12} required /></div>}
             {authMode === 'signup' && <div className="flex items-start gap-2 text-sm leading-5">
               <input id="accept-terms" type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary" checked={acceptedTerms} onChange={event => setAcceptedTerms(event.target.checked)} aria-label="I agree to the Terms and conditions" required />
@@ -961,11 +947,12 @@ export function App() {
             <Button className="w-full" disabled={busy || (authMode === 'signup' && !acceptedTerms)}>{authMode === 'signin' ? 'Sign in' : 'Sign up'}</Button>
             <p className="text-center text-sm text-muted-foreground">{authMode === 'signin' ? "Don't have an account?" : 'Have an account?'} <button type="button" className="font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary-ink" onClick={() => { setAuthMode(authMode === 'signin' ? 'signup' : 'signin'); setPassword(''); setSignupConfirm(''); setAcceptedTerms(false); setNotice(null) }}>{authMode === 'signin' ? 'Sign up' : 'Sign in'}</button></p>
           </form>
-          {authMode === 'signin' && <div className="mt-3 text-center">
+          {authMode === 'signin' && <div className="mt-3 flex flex-wrap justify-center gap-3">
+            <button type="button" className="text-sm font-medium text-muted-foreground underline underline-offset-2" onClick={() => { setLegacyLogin(!legacyLogin); setLoginEmail('') }}>{legacyLogin ? 'Sign in with email' : 'Sign in to a legacy account'}</button>
             <a href="/pos?setup" className="inline-block text-sm font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary-ink">Set up POS</a>
           </div>}
           {profiles.length > 0 && <div className="mt-inset grid gap-2 border-t border-border pt-inset">
-            {profiles.map(profile => <Button key={profile.id} type="button" variant="outline" onClick={() => selectProfile(profile.id)}><span>Continue as</span><span className="truncate" translate="no">{profile.name || profile.username}</span></Button>)}
+            {profiles.map(profile => <Button key={profile.id} type="button" variant="outline" onClick={() => selectProfile(profile.id)}><span>Continue as</span><span className="truncate" translate="no">{profile.name || `Store #${profile.id}`}</span></Button>)}
           </div>}
         </CardContent>
       </Card>
@@ -1168,10 +1155,6 @@ export function App() {
                   <ShopManagement request={api} branchId={branchId} initialCode={pairingCode} />
                 </div>
                 <div className="space-y-inset">
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
-                    <CardHeader className="px-0"><CardTitle>Username</CardTitle></CardHeader>
-                    <CardContent className="px-0"><form onSubmit={saveUsername} className="max-w-[420pt] space-y-2"><Label htmlFor="settings-username">Username</Label><div className="flex items-center gap-2"><Input id="settings-username" autoComplete="username" value={settingsLoaded ? settingsUsername : ''} placeholder="Loading…" readOnly={!editingUsername} className={`min-w-0 flex-1 ${!editingUsername ? 'text-muted-foreground' : ''}`} onChange={event => setSettingsUsername(event.target.value)} required minLength={3} maxLength={50} pattern="[A-Za-z0-9._-]+" /><div className="flex shrink-0 items-center"><div aria-hidden={!editingUsername} className={`overflow-hidden transition-[width,opacity] duration-300 ease-in-out motion-reduce:transition-none ${editingUsername ? 'w-20 opacity-100' : 'w-0 opacity-0'}`}><div className="pr-2"><Button type="button" variant="outline" className="w-full px-2 text-destructive hover:bg-destructive hover:text-white" disabled={busy || !editingUsername} tabIndex={editingUsername ? 0 : -1} onClick={() => { setSettingsUsername(usernameBeforeEdit.current); setEditingUsername(false) }}>Cancel</Button></div></div><Button type="submit" className="w-16 px-2" disabled={busy || !settingsLoaded}>{editingUsername ? 'Save' : 'Edit'}</Button></div></div></form></CardContent>
-                  </Card>
                   <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
                     <CardHeader className="px-0"><CardTitle>Email</CardTitle></CardHeader>
                     <CardContent className="px-0">

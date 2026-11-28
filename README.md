@@ -18,7 +18,7 @@ A local IP address only works on the same network. For access elsewhere, install
 
 Add or edit products in **Menu**. Tap products to fill the basket, then check out to record a sale. Cash checkout checks the amount received and calculates change. If enabled in Settings, PromptPay checkout generates a QR code for the current total; the QR code does not verify payment automatically. **Reports** shows sales by date and payment method. Product deletion hides it from the catalog and keeps past sales.
 
-New owner accounts require a unique email and username. Owners can sign in with either; existing accounts can keep using their username and add an email in **Settings**. Changing email requires the current password. Email addresses are not yet verified, and emailed password recovery is not configured. Paired POS devices continue using QR pairing and PIN unlock.
+Owners sign in with email and password. To add a store, select **Create another store** in **Switch stores**. Reuse the same email and existing password to sign in to both stores together. Each store keeps its own inventory, sales, branches, and settings. Owners who have never added an email can use **Sign in to a legacy account**, then add an email in **Settings**. Changing email requires the current password. Email verification and email password recovery are not configured. Paired POS devices continue using QR pairing and PIN unlock.
 
 Run `npm run build && npm test` to check the UI build and sale/stock behavior.
 

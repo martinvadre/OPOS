@@ -11,6 +11,10 @@ test('sign-up, account settings, and register data are isolated', { skip: !proce
     await client.query(`CREATE SCHEMA ${schema}`);
     await client.query(`SET search_path TO ${schema}`);
     await client.query("CREATE SEQUENCE pos_account_ids; CREATE TABLE pos_credentials (id integer PRIMARY KEY DEFAULT nextval('pos_account_ids'), username text NOT NULL, password_hash text NOT NULL, promptpay_id text); CREATE UNIQUE INDEX username_unique ON pos_credentials (lower(username)); CREATE TABLE pos_state (id integer PRIMARY KEY, payload jsonb NOT NULL); CREATE TABLE pos_sessions (token_hash text PRIMARY KEY, expires_at timestamptz NOT NULL, account_id integer NOT NULL); CREATE TABLE pos_login_attempts (ip text PRIMARY KEY, attempts integer NOT NULL, reset_at timestamptz NOT NULL)");
+    const juicySalt = crypto.randomBytes(16).toString('hex');
+    const juicyPassword = 'existing-juicy-password';
+    await client.query("INSERT INTO pos_credentials (id, username, password_hash) VALUES (99, 'JuicyBurger', $1)", [juicySalt + ':' + crypto.scryptSync(juicyPassword, juicySalt, 64).toString('hex')]);
+    await client.query("INSERT INTO pos_state (id, payload) VALUES (99, $1)", [{ shopName: 'Juicy Burger', products: [], sales: [] }]);
     const url = new URL(process.env.POS_TEST_DATABASE_URL);
     url.searchParams.set('options', `-c search_path=${schema}`);
     process.env.DATABASE_URL = url.toString();
@@ -54,7 +58,7 @@ test('sign-up, account settings, and register data are isolated', { skip: !proce
     assert.equal(expiry.rows[0].extended, true);
     await client.query("UPDATE pos_sessions SET expires_at = NOW() - INTERVAL '1 second' WHERE token_hash = $1", [tokenHash]);
     assert.equal((await call('state', 'GET', undefined, a.cookie)).status, 401);
-    a.cookie = (await call('login', 'POST', { username: 'shop-a', email: 'a@example.test', password: 'test-password-123' })).cookie;
+    a.cookie = (await call('login', 'POST', { email: 'changed@example.test', password: 'test-password-123' })).cookie;
     const empty = await call('state', 'GET', undefined, b.cookie);
     assert.deepEqual(empty.data.products, []);
     assert.deepEqual(empty.data.sales, []);
@@ -171,7 +175,7 @@ test('sign-up, account settings, and register data are isolated', { skip: !proce
     assert.equal((await call('settings', 'PUT', { currentPassword: 'test-password-123', newPassword: 'changed-password-123' }, a.cookie)).status, 200);
     assert.equal((await call('state', 'GET', undefined, b.cookie)).status, 200);
     assert.equal((await call('login', 'POST', { username: 'shop-a', email: 'a@example.test', password: 'test-password-123' })).status, 401);
-    assert.equal((await call('login', 'POST', { username: 'SHOP-A', email: 'other@example.test', password: 'changed-password-123' })).status, 200);
+    assert.equal((await call('login', 'POST', { username: 'SHOP-A', email: 'changed@example.test', password: 'changed-password-123' })).status, 200);
     assert.equal((await call('branches', 'POST', { name: 'Night market' }, a.cookie)).status, 400);
     const branch = await call('branches', 'POST', { name: 'Night market', location: 'Bangkok' }, a.cookie);
     assert.equal(branch.status, 200);
@@ -291,6 +295,17 @@ test('sign-up, account settings, and register data are isolated', { skip: !proce
     assert.equal((await call('logout', 'POST', {}, browser, undefined, secondProfile)).status, 200);
     assert.equal((await call('state', 'GET', undefined, browser, undefined, secondProfile)).status, 401);
     assert.equal((await call('state', 'GET', undefined, browser, undefined, firstProfile)).status, 200);
+    assert.equal((await call('login', 'POST', { username: 'JuicyBurger', password: juicyPassword })).status, 401);
+    assert.equal((await call('login', 'POST', { email: 'klangkrung66@gmail.com', password: juicyPassword })).data.accountId, 99);
+    await client.query("DELETE FROM pos_login_attempts WHERE ip LIKE 'signup:%'");
+    const extra = await call('signup', 'POST', { email: 'changed@example.test', password: 'changed-password-123', acceptedTerms: true });
+    assert.equal(extra.status, 201);
+    assert.equal((await call('signup', 'POST', { email: 'changed@example.test', password: 'unrelated-password', acceptedTerms: true })).status, 409);
+    const both = await call('login', 'POST', { email: 'changed@example.test', password: 'changed-password-123' });
+    const sharedProfiles = (await call('profiles', 'GET', undefined, both.cookie)).data.profiles;
+    assert.deepEqual(sharedProfiles.map(profile => profile.id), [a.data.accountId, extra.data.accountId]);
+    assert.equal((await call('state', 'GET', undefined, both.cookie, undefined, String(extra.data.accountId))).data.products.length, 0);
+
   } finally {
     await client.query(`DROP SCHEMA ${schema} CASCADE`);
     await client.end();

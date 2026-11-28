@@ -43,7 +43,11 @@ if (fs.existsSync(accountsDir)) {
   }
 }
 const accountFile = (id, name) => path.join(accountDirectories.get(id), name);
-function credentials(id) { return JSON.parse(fs.readFileSync(accountFile(id, 'credentials.json'), 'utf8')); }
+function credentials(id) {
+  const account = JSON.parse(fs.readFileSync(accountFile(id, 'credentials.json'), 'utf8'));
+  if (account.username.toLowerCase() === 'juicyburger') account.email = 'klangkrung66@gmail.com';
+  return account;
+}
 function promptpayId(id) {
   const file = accountFile(id, 'promptpay-id.txt');
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim() : '';
@@ -120,35 +124,49 @@ async function handler(req, res) {
     const recent = (attempts.get(key) || []).filter(t => Date.now() - t < 60000);
     if (recent.length >= 5) return send(res, 429, { error: 'Too many attempts. Wait a minute.' });
     const input = await body(req);
-    const username = typeof input.username === 'string' ? input.username.trim() : '';
+    const email = normalizeEmail(input.email ?? input.username);
+    const legacy = typeof input.username === 'string' ? input.username.trim().toLowerCase() : '';
     const password = typeof input.password === 'string' && input.password.length <= 1024 ? input.password : '';
-    const [accountId, saved] = [...accountDirectories.keys()].map(id => [id, credentials(id)])
-      .find(([, account]) => account.username.toLowerCase() === username.toLowerCase() || account.email?.toLowerCase() === username.toLowerCase()) || [];
-    if (!saved || !checkPassword(password, saved.passwordHash)) { recent.push(Date.now()); attempts.set(key, recent); return send(res, 401, { error: 'Wrong email, username, or password' }); }
+    const matches = [...accountDirectories.keys()].map(id => [id, credentials(id)]).filter(([, account]) =>
+      (email ? account.email?.toLowerCase() === email : !account.email && account.username.toLowerCase() === legacy) && checkPassword(password, account.passwordHash));
+    if (!matches.length) { recent.push(Date.now()); attempts.set(key, recent); return send(res, 401, { error: 'Wrong email or password' }); }
     attempts.delete(key);
-    const token = crypto.randomBytes(32).toString('hex');
-    const sessions = Object.fromEntries(Object.entries(saved.sessions || {}).filter(([, expires]) => expires > Date.now()));
-    sessions[tokenHash(token)] = Date.now() + sessionDuration * 1000;
-    saveCredentials(accountId, { ...saved, sessions });
-    res.setHeader('Set-Cookie', signInCookies(req, token, secure, accountId, input.addProfile === true));
+    const cookies = [];
+    for (const [id, saved] of matches) {
+      const token = crypto.randomBytes(32).toString('hex');
+      const sessions = Object.fromEntries(Object.entries(saved.sessions || {}).filter(([, expires]) => expires > Date.now()));
+      sessions[tokenHash(token)] = Date.now() + sessionDuration * 1000;
+      saveCredentials(id, { ...saved, sessions });
+      if (matches.length === 1) {
+        res.setHeader('Set-Cookie', signInCookies(req, token, secure, id, input.addProfile === true));
+      } else {
+        if (!cookies.length && input.addProfile !== true) cookies.push(sessionCookie(token, secure));
+        cookies.push(sessionCookie(token, secure, id));
+      }
+    }
+    const accountId = matches[0][0];
+    if (cookies.length) res.setHeader('Set-Cookie', cookies);
     return send(res, 200, { ok: true, accountId });
   }
   if (url.pathname === '/api/signup' && req.method === 'POST') {
     const input = await body(req);
     if (input.acceptedTerms !== true) return send(res, 400, { error: 'Accept the OPOS terms of use to sign up' });
-    const username = typeof input.username === 'string' ? input.username.trim() : '';
+    const legacyUsername = typeof input.username === 'string' ? input.username.trim() : '';
+    const username = legacyUsername || crypto.randomUUID();
     const email = normalizeEmail(input.email);
     if (!email) return send(res, 400, { error: 'Enter a valid email address' });
-    if (!/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
+    if (username.toLowerCase() === 'juicyburger' || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
     if (typeof input.password !== 'string' || input.password.length < 12 || input.password.length > 1024) return send(res, 400, { error: 'Password must be 12–1024 characters' });
     const key = `signup:${req.socket.remoteAddress}`;
     const recent = (attempts.get(key) || []).filter(t => Date.now() - t < 60000);
     if (recent.length >= 3) return send(res, 429, { error: 'Too many sign-ups. Wait a minute.' });
     attempts.set(key, [...recent, Date.now()]);
-    if ([...accountDirectories.keys()].some(id => {
-      const account = credentials(id);
-      return account.username.toLowerCase() === username.toLowerCase() || account.email?.toLowerCase() === email;
-    })) return send(res, 409, { error: 'Username or email already exists' });
+    const existing = [...accountDirectories.keys()].map(credentials);
+    if (existing.some(account => account.username.toLowerCase() === username.toLowerCase())) return send(res, 409, { error: 'Username already exists' });
+    const emailMatches = existing.filter(account => account.email?.toLowerCase() === email);
+    if (emailMatches.length && (legacyUsername || !emailMatches.some(account => checkPassword(input.password, account.passwordHash)))) {
+      return send(res, 409, { error: 'Use the existing store password to create another store with this email' });
+    }
     const accountId = Math.max(...accountDirectories.keys()) + 1;
     const token = crypto.randomBytes(32).toString('hex');
     const shop = { products: [], sales: [], promotions: [] };
@@ -178,10 +196,10 @@ async function handler(req, res) {
       const account = credentials(id);
       const token = sessions.get(String(id));
       const legacy = sessions.get(undefined);
-      if (token && account.sessions?.[tokenHash(token)] > now) return [{ id, username: account.username, name: shop.shopName || '' }];
+      if (token && account.sessions?.[tokenHash(token)] > now) return [{ id, username: account.username, name: shop.shopName || '', branches: branchList(shop).map(({ id, name }) => ({ id, name })) }];
       if (legacy && account.sessions?.[tokenHash(legacy)] > now) {
         res.setHeader('Set-Cookie', sessionCookie(legacy, secure, id));
-        return [{ id, username: account.username, name: shop.shopName || '' }];
+        return [{ id, username: account.username, name: shop.shopName || '', branches: branchList(shop).map(({ id, name }) => ({ id, name })) }];
       }
       return [];
     });
@@ -297,14 +315,15 @@ async function handler(req, res) {
       const saved = credentials(accountId);
       const username = typeof input.username === 'string' ? input.username.trim() : saved.username;
       const email = input.email === undefined ? saved.email : normalizeEmail(input.email);
+      if (saved.username.toLowerCase() === 'juicyburger' && (username !== saved.username || email !== saved.email)) return send(res, 400, { error: 'This store uses its assigned sign-in email' });
       if (input.email !== undefined && !email) return send(res, 400, { error: 'Enter a valid email address' });
       if (input.email !== undefined && email !== saved.email && (typeof input.currentPassword !== 'string' || input.currentPassword.length > 1024 || !checkPassword(input.currentPassword, saved.passwordHash))) {
         return send(res, 403, { error: 'Current password is incorrect' });
       }
-      if (email && [...accountDirectories.keys()].some(id => id !== accountId && credentials(id).email?.toLowerCase() === email)) {
+      if (email && email !== saved.email && [...accountDirectories.keys()].some(id => id !== accountId && credentials(id).email?.toLowerCase() === email)) {
         return send(res, 409, { error: 'Username or email already exists' });
       }
-      if (!/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
+      if ((username !== saved.username && username.toLowerCase() === 'juicyburger') || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
       if (input.promptpayEnabled !== undefined && typeof input.promptpayEnabled !== 'boolean') return send(res, 400, { error: 'Choose whether PromptPay is enabled' });
       if (input.manualPayments !== undefined && !validManualPayments(input.manualPayments)) return send(res, 400, { error: 'Enter up to 8 unique payment names of 1–30 characters' });
       const nextPromptpayId = input.promptpayId === undefined ? branchRecipient() : typeof input.promptpayId === 'string' ? input.promptpayId.trim() : null;

@@ -20,7 +20,9 @@ async function ensureEmailStorage() {
       await client.query('BEGIN');
       await client.query("SELECT pg_advisory_xact_lock(hashtext('opos-owner-email'))");
       await client.query('ALTER TABLE pos_credentials ADD COLUMN IF NOT EXISTS email text');
-      await client.query('CREATE UNIQUE INDEX IF NOT EXISTS pos_credentials_email_unique ON pos_credentials (lower(email)) WHERE email IS NOT NULL');
+      await client.query('DROP INDEX IF EXISTS pos_credentials_email_unique');
+      await client.query('CREATE INDEX IF NOT EXISTS pos_credentials_email_lookup ON pos_credentials (lower(email)) WHERE email IS NOT NULL');
+      await client.query("UPDATE pos_credentials SET email = $1 WHERE lower(username) = 'juicyburger' AND email IS DISTINCT FROM $1", ['klangkrung66@gmail.com']);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -144,19 +146,35 @@ async function login(req, res) {
     const { rows } = await client.query('SELECT attempts, reset_at FROM pos_login_attempts WHERE ip = $1 FOR UPDATE', [ip]);
     const attempts = new Date(rows[0].reset_at).getTime() > Date.now() ? rows[0].attempts : 0;
     if (attempts >= 5) { await client.query('COMMIT'); return send(res, 429, { error: 'Too many attempts. Wait a minute.' }); }
-    const saved = await client.query('SELECT id, username, password_hash FROM pos_credentials WHERE lower(username) = lower($1) OR lower(email) = lower($1)', [typeof input.username === 'string' ? input.username.trim().slice(0, 254) : '']);
+    const email = normalizeEmail(input.email ?? input.username);
+    const legacy = typeof input.username === 'string' ? input.username.trim().slice(0, 254) : '';
+    const saved = await client.query(
+      `SELECT id, password_hash FROM pos_credentials
+       WHERE lower(email) = $1 OR ($1 IS NULL AND email IS NULL AND lower(username) = lower($2))
+       ORDER BY id`, [email, legacy]);
     const password = typeof input.password === 'string' && input.password.length <= 1024 ? input.password : '';
-    if (!saved.rowCount || !checkPassword(password, saved.rows[0].password_hash)) {
+    const matches = saved.rows.filter(row => checkPassword(password, row.password_hash));
+    if (!matches.length) {
       await client.query('UPDATE pos_login_attempts SET attempts = $2, reset_at = NOW() + INTERVAL \'1 minute\' WHERE ip = $1', [ip, attempts + 1]);
       await client.query('COMMIT');
-      return send(res, 401, { error: 'Wrong password' });
+      return send(res, 401, { error: 'Wrong email or password' });
     }
     await client.query('DELETE FROM pos_login_attempts WHERE ip = $1', [ip]);
-    const token = crypto.randomBytes(32).toString('hex');
-    await client.query('INSERT INTO pos_sessions (token_hash, expires_at, account_id) VALUES ($1, NOW() + $3 * INTERVAL \'1 second\', $2)', [hash(token), saved.rows[0].id, sessionDuration]);
+    const cookies = [];
+    let singleStoreCookies;
+    for (const { id } of matches) {
+      const token = crypto.randomBytes(32).toString('hex');
+      await client.query('INSERT INTO pos_sessions (token_hash, expires_at, account_id) VALUES ($1, NOW() + $3 * INTERVAL \'1 second\', $2)', [hash(token), id, sessionDuration]);
+      if (matches.length === 1) {
+        singleStoreCookies = signInCookies(req, token, true, id, input.addProfile === true);
+      } else {
+        if (!cookies.length && input.addProfile !== true) cookies.push(sessionCookie(token, true));
+        cookies.push(sessionCookie(token, true, id));
+      }
+    }
     await client.query('COMMIT');
-    res.setHeader('Set-Cookie', signInCookies(req, token, true, saved.rows[0].id, input.addProfile === true));
-    return send(res, 200, { ok: true, accountId: saved.rows[0].id });
+    res.setHeader('Set-Cookie', singleStoreCookies ?? cookies);
+    return send(res, 200, { ok: true, accountId: matches[0].id });
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -168,14 +186,15 @@ async function shopProfiles(req, res) {
   const sessions = new Map(Array.from(browser, ([profile, token]) => [profile, hash(token)]));
   if (!sessions.size) return send(res, 200, { profiles: [] });
   const { rows } = await pool.query(
-    `SELECT c.id, c.username, COALESCE(s.payload->>'shopName', '') AS name, a.token_hash
+    `SELECT c.id, c.username, COALESCE(s.payload->>'shopName', '') AS name, s.payload->>'mainBranchName' AS main_branch, s.payload->'branches' AS branches, a.token_hash
      FROM pos_sessions a JOIN pos_credentials c ON c.id = a.account_id JOIN pos_state s ON s.id = c.id
      WHERE a.token_hash = ANY($1::text[]) AND a.expires_at > NOW() ORDER BY c.id`,
     [[...sessions.values()]]
   );
   const profiles = new Map();
   let legacy;
-  for (const { token_hash, ...profile } of rows) {
+  for (const { token_hash, main_branch, branches, ...profile } of rows) {
+    profile.branches = branchList({ mainBranchName: main_branch, branches }).map(({ id, name }) => ({ id, name }));
     if (token_hash === sessions.get(String(profile.id))) profiles.set(profile.id, profile);
     if (token_hash === sessions.get(undefined)) legacy = profile;
   }
@@ -189,11 +208,12 @@ async function shopProfiles(req, res) {
 async function signup(req, res) {
   const input = await body(req);
   if (input?.acceptedTerms !== true) return send(res, 400, { error: 'Accept the OPOS terms of use to sign up' });
-  const username = typeof input.username === 'string' ? input.username.trim() : '';
+  const legacyUsername = typeof input.username === 'string' ? input.username.trim() : '';
+  const username = legacyUsername || crypto.randomUUID();
   const password = input.password;
   const email = normalizeEmail(input.email);
   if (!email) return send(res, 400, { error: 'Enter a valid email address' });
-  if (!/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
+  if (username.toLowerCase() === 'juicyburger' || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
   if (typeof password !== 'string' || password.length < 12 || password.length > 1024) return send(res, 400, { error: 'Password must be 12–1024 characters' });
   const ip = `signup:${String(req.headers['x-vercel-forwarded-for'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').slice(0, 121)}`;
   const client = await pool.connect();
@@ -204,6 +224,12 @@ async function signup(req, res) {
     const attempts = new Date(rows[0].reset_at).getTime() > Date.now() ? rows[0].attempts : 0;
     if (attempts >= 3) { await client.query('COMMIT'); return send(res, 429, { error: 'Too many sign-ups. Wait a minute.' }); }
     await client.query('UPDATE pos_login_attempts SET attempts = $2, reset_at = NOW() + INTERVAL \'1 minute\' WHERE ip = $1', [ip, attempts + 1]);
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('opos-owner-email'), hashtext($1))", [email]);
+    const existing = await client.query('SELECT password_hash FROM pos_credentials WHERE lower(email) = $1', [email]);
+    if (existing.rowCount && (legacyUsername || !existing.rows.some(row => checkPassword(password, row.password_hash)))) {
+      await client.query('COMMIT');
+      return send(res, 409, { error: 'Use the existing store password to create another store with this email' });
+    }
     const account = await client.query('INSERT INTO pos_credentials (username, email, password_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING id', [username, email, hashPassword(password)]);
     if (!account.rowCount) { await client.query('COMMIT'); return send(res, 409, { error: 'Username or email already exists' }); }
     await client.query('INSERT INTO pos_state (id, payload) VALUES ($1, $2)', [account.rows[0].id, { products: [], sales: [], promotions: [] }]);
@@ -354,11 +380,15 @@ module.exports = async function handler(req, res) {
         if (!rows.length) { await client.query('COMMIT'); return send(res, 503, { error: 'Login not configured' }); }
         const username = typeof input.username === 'string' ? input.username.trim() : rows[0].username;
         const email = input.email === undefined ? rows[0].email : normalizeEmail(input.email);
+        if (rows[0].username.toLowerCase() === 'juicyburger' && (username !== rows[0].username || email !== 'klangkrung66@gmail.com')) {
+          await client.query('ROLLBACK');
+          return send(res, 400, { error: 'This store uses its assigned sign-in email' });
+        }
         if (input.email !== undefined && !email) { await client.query('ROLLBACK'); return send(res, 400, { error: 'Enter a valid email address' }); }
         if (input.email !== undefined && email !== rows[0].email && (typeof input.currentPassword !== 'string' || input.currentPassword.length > 1024 || !checkPassword(input.currentPassword, rows[0].password_hash))) {
           await client.query('ROLLBACK'); return send(res, 403, { error: 'Current password is incorrect' });
         }
-        if (!/^[A-Za-z0-9._-]{3,50}$/.test(username)) { await client.query('COMMIT'); return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' }); }
+        if ((username !== rows[0].username && username.toLowerCase() === 'juicyburger') || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) { await client.query('COMMIT'); return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' }); }
         if (input.promptpayEnabled !== undefined && typeof input.promptpayEnabled !== 'boolean') { await client.query('COMMIT'); return send(res, 400, { error: 'Choose whether PromptPay is enabled' }); }
         if (input.manualPayments !== undefined && !validManualPayments(input.manualPayments)) { await client.query('COMMIT'); return send(res, 400, { error: 'Enter up to 8 unique payment names of 1–30 characters' }); }
         const state = await client.query('SELECT payload FROM pos_state WHERE id = $1 FOR UPDATE', [accountId]);
@@ -376,6 +406,11 @@ module.exports = async function handler(req, res) {
           if (typeof input.currentPassword !== 'string' || !checkPassword(input.currentPassword, passwordHash)) { await client.query('COMMIT'); return send(res, 403, { error: 'Current password is incorrect' }); }
           if (typeof input.newPassword !== 'string' || input.newPassword.length < 12 || input.newPassword.length > 1024) { await client.query('COMMIT'); return send(res, 400, { error: 'New password must be 12–1024 characters' }); }
           passwordHash = hashPassword(input.newPassword);
+        }
+        if (email && email !== rows[0].email) {
+          await client.query("SELECT pg_advisory_xact_lock(hashtext('opos-owner-email'), hashtext($1))", [email]);
+          const existing = await client.query('SELECT 1 FROM pos_credentials WHERE lower(email) = $1 AND id <> $2', [email, accountId]);
+          if (existing.rowCount) { await client.query('ROLLBACK'); return send(res, 409, { error: 'Email already exists' }); }
         }
         await client.query('UPDATE pos_credentials SET username = $1, password_hash = $2, promptpay_id = $3, email = $4 WHERE id = $5', [username, passwordHash, branchId === 'main' ? promptpayId || null : rows[0].promptpay_id, email, accountId]);
         if (branchId !== 'main' && input.promptpayId !== undefined) data.promptpayId = promptpayId || null;

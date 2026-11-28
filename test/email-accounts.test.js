@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-test('owner email validates, stays unique, requires a password to change, and persists', async () => {
+test('owner email validates, supports multiple stores, requires a password to change, and persists', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opos-email-'));
   const salt = crypto.randomBytes(16).toString('hex');
   const password = 'test-password-123';
@@ -21,7 +21,7 @@ test('owner email validates, stays unique, requires a password to change, and pe
   const stop = () => new Promise(resolve => { child.once('exit', resolve); child.kill(); });
   const call = async (route, method = 'GET', body, cookie = '') => {
     const response = await fetch(base + route, { method, headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: body && JSON.stringify(body) });
-    return { status: response.status, data: await response.json(), cookie: response.headers.get('set-cookie')?.split(';')[0] };
+    return { status: response.status, data: await response.json(), cookie: response.headers.getSetCookie().map(value => value.split(';')[0]).join('; ') };
   };
   try {
     await start();
@@ -48,7 +48,13 @@ test('owner email validates, stays unique, requires a password to change, and pe
     assert.equal((await call('settings', 'GET', undefined, account.cookie)).data.email, 'new@example.test');
     assert.equal((await call('settings', 'GET', undefined, owner.cookie)).data.email, 'owner@example.test');
     assert.equal((await call('login', 'POST', { username: 'new@example.test', password })).status, 200);
-    assert.equal((await call('login', 'POST', { username: 'admin', password })).status, 200);
+    assert.equal((await call('login', 'POST', { username: 'admin', password })).status, 401);
+    const second = await call('signup', 'POST', { email: 'NEW@example.test', password, acceptedTerms: true });
+    assert.equal(second.status, 201);
+    const signedIn = await call('login', 'POST', { email: 'new@example.test', password });
+    const profiles = (await call('profiles', 'GET', undefined, signedIn.cookie)).data.profiles;
+    assert.deepEqual(profiles.map(profile => profile.id), [account.data.accountId, second.data.accountId]);
+    assert.deepEqual(profiles[0].branches, [{ id: 'main', name: 'Main branch' }]);
   } finally {
     if (child && child.exitCode === null) await stop();
     fs.rmSync(dir, { recursive: true, force: true });
