@@ -2,6 +2,7 @@ import { PlatformOffers, platformActivityNotice } from './platform-offers'
 import { ShopSwitcher, type ShopProfile } from '@/shop-switcher'
 import { RegisterAccess, ShopManagement, type DeviceRole } from '@/register-access'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
+import { RefreshCw } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { Ellipsis, LayoutDashboard, CircleCheck, CircleAlert, ArrowUp, ArrowDown, ArrowUpDown, Delete, Utensils, CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronLeft, ChevronRight, ConciergeBell, Download, Eye, EyeOff, TicketPercent, LogOut, Package, Boxes, Plus, Settings, ShoppingCart, SquarePen, Trash2, Minus, X } from 'lucide-react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
@@ -235,6 +236,9 @@ export function App() {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
   const [menuSort, setMenuSort] = useState<{ key: 'name' | 'category' | 'priority'; direction: 'asc' | 'desc' }>({ key: 'priority', direction: 'asc' })
   const [reportSearch, setReportSearch] = useState('')
+  const [reportUpdatedAt, setReportUpdatedAt] = useState<Date | null>(null)
+  const [reportRefreshing, setReportRefreshing] = useState(false)
+  const [reportRefreshFailed, setReportRefreshFailed] = useState(false)
   const [paymentFilter, setPaymentFilter] = useState('all')
   const [paymentSort, setPaymentSort] = useState<'asc' | 'desc' | null>(null)
   const [saleEdit, setSaleEdit] = useState<{ sale: Sale; payment: string; voidSale: boolean } | null>(null)
@@ -377,7 +381,20 @@ export function App() {
       return next.filter(item => { const product = state.products.find(p => p.id === item.id); return product && !product.hidden && item.addons.every(index => index >= 0 && index < product.addons.length) })
     })
     setAccountId(nextAccountId)
+    setReportUpdatedAt(new Date())
+    setReportRefreshFailed(false)
     setAuthenticated(true)
+  }
+  async function refreshReport() {
+    setReportRefreshing(true)
+    setReportRefreshFailed(false)
+    try {
+      await refresh()
+    } catch {
+      setReportRefreshFailed(true)
+    } finally {
+      setReportRefreshing(false)
+    }
   }
   async function checkStartupSession() {
     setStartupFailed(false)
@@ -1125,6 +1142,17 @@ export function App() {
                   </h1>
                   {reportView !== null && reportDatePicker}
                 </div>
+                {reportView !== null && <div className="mb-inset flex flex-wrap items-center justify-between gap-2">
+                  <p role="status" className="text-sm text-muted-foreground">
+                    <span>Last refreshed</span>{' '}
+                    {reportUpdatedAt && <time dateTime={reportUpdatedAt.toISOString()}>{reportUpdatedAt.toLocaleString(language === 'th' ? 'th-TH' : 'en-GB', { dateStyle: 'medium', timeStyle: 'medium' })}</time>}
+                  </p>
+                  <Button type="button" variant="outline" className="min-h-11 rounded-full" disabled={reportRefreshing} onClick={refreshReport}>
+                    <RefreshCw className={reportRefreshing ? 'motion-safe:animate-spin' : undefined} />
+                    <span>{reportRefreshing ? 'Refreshing…' : 'Refresh report'}</span>
+                  </Button>
+                  {reportRefreshFailed && <p role="alert" className="w-full text-sm text-destructive">Couldn’t refresh the report. Try again.</p>}
+                </div>}
                 {reportView === null ? <>
                   <div className="grid gap-inset sm:grid-cols-2">{([{ view: 'sales', title: 'Sales report' }, { view: 'menu', title: 'Menu report' }] as const).map(({ view, title }) => <button key={view} type="button" onClick={() => setReportView(view)} className="flex items-center gap-2 rounded-card bg-background p-inset text-left shadow-sm transition-shadow hover:shadow-md">{view === 'menu' ? <ConciergeBell className="size-6 shrink-0 text-primary-ink" /> : <ChartNoAxesColumn className="size-6 shrink-0 text-primary-ink" />}<span className="flex h-9 min-w-0 flex-1 items-center gap-2 text-base font-semibold">{title}<ChevronRight className="size-4 shrink-0" /></span></button>)}</div>
                 </> : <>
