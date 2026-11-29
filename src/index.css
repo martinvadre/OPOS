@@ -3,6 +3,24 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@media (any-pointer: coarse) {
+  .register-viewport,
+  .register-viewport body {
+    touch-action: manipulation;
+    touch-action: pan-x pan-y;
+  }
+
+  /* iOS zooms in when focusing small form controls. */
+  .register-viewport :is(input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color]), select, textarea) {
+    font-size: max(1rem, 16px);
+  }
+}
+
+.product-editor-dialog {
+  top: calc(var(--editor-viewport-top, 0px) + var(--editor-viewport-height, 100dvh) / 2);
+  max-height: calc(var(--editor-viewport-height, 100dvh) - 2 * max(12pt, env(safe-area-inset-top), env(safe-area-inset-bottom)));
+}
+
 :root {
   --background: #ffffff;
   --foreground: #1c1c1e;

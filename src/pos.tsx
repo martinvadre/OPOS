@@ -17,7 +17,7 @@ import { DiningTableIcon } from '@/table-icon'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
@@ -45,6 +45,24 @@ type EffectForm = { type: PromotionEffect['type'] | 'none'; value: string; addon
 const emptyPromotionEffects = (): EffectForm[] => [{ type: 'fixed', value: '', addonName: '' }, { type: 'none', value: '', addonName: '' }]
 const effectToForm = (effect: PromotionEffect): EffectForm => effect.type === 'buy_two_get_one' ? { type: effect.type, value: '', addonName: '' } : effect.type === 'free_addon' ? { type: effect.type, value: '', addonName: effect.addonName } : { type: effect.type, value: effect.type === 'fixed' ? (effect.value / 100).toFixed(2) : String(effect.value), addonName: '' }
 const promotionTypeLabels: Record<EffectForm['type'], string> = { none: 'None', fixed: 'Baht off', percent: 'Percent off', free_addon: 'Free add-on', buy_two_get_one: 'Buy 2, get 1 free' }
+function fitProductEditorToViewport(dialog: HTMLDivElement | null) {
+  const viewport = window.visualViewport
+  if (!dialog || !viewport || !matchMedia('(any-pointer: coarse)').matches) return
+
+  // The mobile keyboard can shrink the visible area without resizing the layout viewport.
+  const update = () => {
+    dialog.style.setProperty('--editor-viewport-top', `${viewport.offsetTop}px`)
+    dialog.style.setProperty('--editor-viewport-height', `${viewport.height}px`)
+  }
+  update()
+  viewport.addEventListener('resize', update)
+  viewport.addEventListener('scroll', update)
+  return () => {
+    viewport.removeEventListener('resize', update)
+    viewport.removeEventListener('scroll', update)
+  }
+}
+
 function centerStartupOnIPhone(screenElement: HTMLDivElement | null) {
   // In an iOS home screen app, the web viewport can start below the native status bar.
   if (!screenElement || !(navigator as Navigator & { standalone?: boolean }).standalone) return
@@ -973,7 +991,7 @@ export function App() {
 
   return (
     <SidebarProvider defaultOpen={false} className="min-h-dvh" style={{ '--sidebar-width': '156pt', '--sidebar-width-icon': '48pt' } as React.CSSProperties}>
-      <header className="pointer-events-auto fixed inset-x-0 top-0 z-60 flex h-16 items-center border-b border-border bg-sidebar pl-2 pr-inset text-sidebar-foreground md:hidden">
+      <header className="pointer-events-auto fixed inset-x-0 top-0 z-40 flex h-16 items-center border-b border-border bg-sidebar pl-2 pr-inset text-sidebar-foreground md:hidden">
         <SidebarTrigger className="size-10 shrink-0 rounded-lg text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&_svg]:!size-6" />
         <span className="ml-2 text-xl font-extrabold tracking-[-.04em] text-sidebar-foreground">OPOS</span>
         <span className="ml-auto flex items-center gap-2 text-xs font-medium text-muted-foreground" role="status" aria-label="Register ready">{showStatusText && <span aria-hidden="true">Register ready</span>}<span aria-hidden="true" className="size-2 rounded-full bg-emerald-400" /></span>
@@ -1304,9 +1322,12 @@ export function App() {
         </DialogContent>
       </Dialog>
       <Dialog open={productDialog} onOpenChange={setProductDialog}>
-        <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-24pt)] grid-cols-[minmax(0,1fr)] gap-inset overflow-y-auto shadow-xl sm:max-w-[330pt]">
-          <DialogHeader className="pr-8"><DialogTitle className="text-xl">{editingId ? 'Edit product' : 'Add product'}</DialogTitle></DialogHeader>
-          <form onSubmit={saveProduct} className="min-w-0 space-y-5">
+        <DialogContent ref={fitProductEditorToViewport} showCloseButton={false} aria-describedby={undefined} className="product-editor-dialog grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 shadow-xl sm:max-w-[330pt]">
+          <DialogHeader className="flex-row items-center justify-between py-2 pr-2 pl-inset text-left">
+            <DialogTitle className="text-xl">{editingId ? 'Edit product' : 'Add product'}</DialogTitle>
+            <DialogClose asChild><Button type="button" variant="ghost" size="icon" aria-label="Close" className="size-11 shrink-0 text-primary-ink"><X /></Button></DialogClose>
+          </DialogHeader>
+          <form onSubmit={saveProduct} className="min-h-0 min-w-0 space-y-5 overflow-y-auto overscroll-contain px-inset pt-1 pb-inset">
             <div className="space-y-2"><Label htmlFor="product-name" className="gap-1">Product name</Label><Input className="h-10" id="product-name" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} required maxLength={120} /></div>
             <div className="space-y-2"><Label htmlFor="product-category">Category <span className="text-muted-foreground">(optional)</span></Label><Input className="h-10" id="product-category" placeholder="e.g. Drinks" value={form.category} maxLength={60} onChange={event => setForm({ ...form, category: event.target.value })} />{suggestedCategories.length > 0 && <div className="space-y-2"><p className="text-xs text-muted-foreground">Existing categories</p><div className="flex flex-wrap gap-2">{suggestedCategories.map(category => <Button key={category} type="button" size="sm" variant="outline" className="max-w-full" onClick={() => setForm(current => ({ ...current, category }))}><span className="truncate" translate="no">{category}</span></Button>)}</div></div>}</div>
             <div className="space-y-2"><Label htmlFor="product-price" className="gap-1">Price</Label><Input className="h-10" id="product-price" type="number" min="0" step="0.01" value={form.price} onChange={event => setForm({ ...form, price: event.target.value })} required /></div>
