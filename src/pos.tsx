@@ -1,4 +1,4 @@
-import { PlatformOffers, platformActivityNotice } from './platform-offers'
+import { platformActivityNotice } from './platform-offers'
 import { ShopSwitcher, type ShopProfile } from '@/shop-switcher'
 import { RegisterAccess, ShopManagement, type DeviceRole } from '@/register-access'
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
@@ -1202,8 +1202,6 @@ export function App() {
                   <ShopManagement request={api} branchId={branchId} initialCode={pairingCode} />
                 </div>
                 <div className="space-y-inset">
-                  <PlatformOffers key={accountId} request={api} />
-                  <p className="text-sm text-muted-foreground">{platformActivityNotice}</p>
                   <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
                     <CardHeader className="px-0"><CardTitle>Email</CardTitle></CardHeader>
                     <CardContent className="px-0">
