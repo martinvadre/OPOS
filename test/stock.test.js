@@ -137,17 +137,30 @@ test('stock categories save, trim, edit, clear, and survive restocks or older re
 
 
 test('add-on recipes only accept Add-on stock, including preserved recipes on older updates', () => {
-  const { validProductRecipes } = require('../stock');
+  const { validProductRecipes, addonsLinkedToAddonStock, addonLinkError } = require('../stock');
   const data = { stock: [{ id: 1, category: 'Ingredient', unit: 'g' }, { id: 2, category: 'Add-on', unit: 'g' }, { id: 3, category: 'Supply', unit: 'pcs' }] };
   const product = { recipe: [{ stockId: 1, quantity: 5 }], addons: [{ name: 'Cheese', price: 1000, recipe: [{ stockId: 2, quantity: 10 }] }] };
+  assert.equal(addonLinkError, 'Link each add-on to a stock item in the Add-on category');
   assert.equal(validProductRecipes(data, product), true);
+  assert.equal(addonsLinkedToAddonStock(data, { addons: [] }), true);
+  assert.equal(validProductRecipes(data, { recipe: [], addons: [] }), true);
   for (const stockId of [1, 3]) {
-    assert.equal(validProductRecipes(data, { ...product, addons: [{ ...product.addons[0], recipe: [{ stockId, quantity: 1 }] }] }), false);
+    const unlinked = { ...product, addons: [{ ...product.addons[0], recipe: [{ stockId, quantity: 1 }] }] };
+    assert.equal(validProductRecipes(data, unlinked), false);
+    assert.equal(addonsLinkedToAddonStock(data, unlinked), false);
+  }
+  for (const addons of [[{ name: 'Cheese', price: 1000, recipe: [] }], [{ name: 'Syrup', price: 500 }], [{ name: 'Cheese', price: 1000, recipe: [{ stockId: 999, quantity: 1 }] }]]) {
+    assert.equal(validProductRecipes(data, { ...product, addons }), false);
+    assert.equal(addonsLinkedToAddonStock(data, { addons }), false);
   }
   const oldUpdate = { addons: [{ name: 'Cheese', price: 1500 }] };
   assert.equal(validProductRecipes(data, oldUpdate, product), true);
+  assert.equal(addonsLinkedToAddonStock(data, oldUpdate, product), true);
   data.stock[1].category = 'Ingredient';
   assert.equal(validProductRecipes(data, oldUpdate, product), false);
+  assert.equal(addonsLinkedToAddonStock(data, oldUpdate, product), false);
+  data.stock[1].category = ' add-on ';
+  assert.equal(addonsLinkedToAddonStock(data, oldUpdate, product), true);
 });
 
 test('ingredient density persists and display units do not alter canonical recipe quantities', () => {

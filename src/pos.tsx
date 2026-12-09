@@ -82,6 +82,10 @@ type Tab = 'overview' | 'dashboard' | 'pos' | 'inventory' | 'reports' | 'setting
 type Payment = 'cash' | 'promptpay' | `manual:${string}`
 type ProductForm = { name: string; category: string; price: string; priority: Priority; addons: { name: string; price: string; recipe: RecipeLine[] }[]; image: string; imageName: string; recipe: RecipeLine[] }
 const emptyForm = (): ProductForm => ({ name: '', category: '', price: '', priority: 'medium', addons: [], image: '', imageName: '', recipe: [] })
+const productDraft = (value: ProductForm) => JSON.stringify({
+  name: value.name, category: value.category, price: value.price, priority: value.priority, image: value.image, recipe: value.recipe,
+  addons: value.addons.map(({ name, price, recipe }) => ({ name, price, recipe })),
+})
 const cartKey = (item: CartItem) => `${item.id}:${item.addons.join(',')}`
 const baht = new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' })
 const money = (satang: number) => baht.format(satang / 100)
@@ -260,6 +264,8 @@ export function App() {
   const [selectedAddons, setSelectedAddons] = useState<number[]>([])
   const [editingId, setEditingId] = useState<number | null>(null)
   const [form, setForm] = useState<ProductForm>(emptyForm)
+  const productBaseline = useRef(productDraft(emptyForm()))
+  const [confirmLeaveProduct, setConfirmLeaveProduct] = useState(false)
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [checkout, setCheckout] = useState(false)
   const [mobileCartOpen, setMobileCartOpen] = useState(false)
@@ -758,10 +764,22 @@ export function App() {
   }
   function openProduct(product?: Product) {
     setProductError('')
+    setConfirmLeaveProduct(false)
     setEditingId(product?.id ?? null)
     const initialImage = product ? (product.image ?? productImages[product.name.trim().toLowerCase()] ?? '') : ''
-    setForm(product ? { name: product.name, category: product.category || '', price: (product.price / 100).toFixed(2), priority: product.priority, addons: product.addons.map(addon => ({ name: addon.name, price: (addon.price / 100).toFixed(2), recipe: addon.recipe || [] })), image: initialImage, imageName: '', recipe: product.recipe || [] } : emptyForm())
+    const next = product ? { name: product.name, category: product.category || '', price: (product.price / 100).toFixed(2), priority: product.priority, addons: product.addons.map(addon => ({ name: addon.name, price: (addon.price / 100).toFixed(2), recipe: addon.recipe || [] })), image: initialImage, imageName: '', recipe: product.recipe || [] } : emptyForm()
+    productBaseline.current = productDraft(next)
+    setForm(next)
     setProductDialog(true)
+  }
+  function leaveProductForStock() {
+    setConfirmLeaveProduct(false)
+    setProductDialog(false)
+    selectTab('stock')
+  }
+  function goToStock() {
+    if (productDraft(form) !== productBaseline.current) setConfirmLeaveProduct(true)
+    else leaveProductForStock()
   }
   function selectImage(file?: File) {
     if (!file) return
@@ -787,7 +805,7 @@ export function App() {
     event.preventDefault()
     setProductError('')
     if (!form.name.trim() || !/^\d+(\.\d{1,2})?$/.test(form.price)) return setProductError('Enter a product name and valid price')
-    if (form.addons.some(addon => addon.recipe.some(line => !addonStock.some(item => item.id === line.stockId)))) return setProductError('Choose stock items from the Add-on category for add-ons')
+    if (form.addons.some(addon => !addon.recipe.length || addon.recipe.some(line => !addonStock.some(item => item.id === line.stockId)))) return setProductError('Choose stock items from the Add-on category for add-ons')
     if (form.addons.some(addon => !addon.name.trim() || !/^\d+(\.\d{1,2})?$/.test(addon.price))) return setProductError('Enter a name and valid price for each add-on')
     setBusy(true)
     try {
@@ -1347,7 +1365,7 @@ export function App() {
           <DialogFooter><Button onClick={() => { if (selectingProduct) addToCart(selectingProduct, selectedAddons); setSelectingProduct(null) }}>Add to basket · {money((selectingProduct?.price || 0) + selectedAddons.reduce((sum, index) => sum + (selectingProduct?.addons[index]?.price || 0), 0))}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog open={productDialog} onOpenChange={setProductDialog}>
+      <Dialog open={productDialog} onOpenChange={open => { if (open || !confirmLeaveProduct) setProductDialog(open) }}>
         <DialogContent ref={fitProductEditorToViewport} showCloseButton={false} aria-describedby={undefined} className="product-editor-dialog grid-cols-[minmax(0,1fr)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden p-0 shadow-xl sm:max-w-[330pt]">
           <DialogHeader className="flex-row items-center justify-between py-2 pr-2 pl-inset text-left">
             <DialogTitle className="text-xl">{editingId ? 'Edit product' : 'Add product'}</DialogTitle>
@@ -1359,8 +1377,9 @@ export function App() {
             <div className="space-y-2"><Label htmlFor="product-price" className="gap-1">Price</Label><Input className="h-10" id="product-price" type="number" min="0" step="0.01" value={form.price} onChange={event => setForm({ ...form, price: event.target.value })} required /></div>
             <div className="space-y-2"><Label htmlFor="product-priority">Priority <span className="text-muted-foreground">(optional)</span></Label><Select id="product-priority" className="h-10 border border-input shadow-none" value={form.priority} onChange={event => setForm({ ...form, priority: event.target.value as Priority })}><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></Select></div>
             <RecipeEditor stock={stock} recipe={form.recipe} onChange={recipe => setForm(current => ({ ...current, recipe }))} />
-            <div className="space-y-3"><div className="flex items-center justify-between"><Label>Add-ons <span className="text-muted-foreground">(optional)</span></Label><Button type="button" variant="outline" size="sm" onClick={() => setForm({ ...form, addons: [...form.addons, { name: '', price: '', recipe: [] }] })} disabled={form.addons.length >= 20 || !addonStock.length} title={!addonStock.length ? 'Set a stock item category to Add-on first.' : undefined} aria-label="Add add-on"><Plus />Add</Button></div>
-              {!addonStock.length && <p className="text-sm text-muted-foreground">Set a stock item category to Add-on first.</p>}
+            <div className="space-y-3"><div className="flex items-center justify-between"><Label>Add-ons <span className="text-muted-foreground">(optional)</span></Label>{!!addonStock.length && <Button type="button" variant="outline" size="sm" onClick={() => setForm({ ...form, addons: [...form.addons, { name: '', price: '', recipe: [] }] })} disabled={form.addons.length >= 20} aria-label="Add add-on"><Plus />Add</Button>}</div>
+              {!addonStock.length && <p className="text-sm text-muted-foreground">Add-ons use stock items in the Add-on category.</p>}
+              {!addonStock.length && <Button type="button" variant="outline" size="sm" onClick={goToStock}>Go to Stock</Button>}
               {form.addons.map((addon, index) => <StockAddonEditor key={index} addon={addon} stock={addonStock} index={index}
                 onChange={updated => setForm(current => ({ ...current, addons: current.addons.map((value, i) => i === index ? updated : value) }))}
                 onRemove={() => setForm(current => ({ ...current, addons: current.addons.filter((_, i) => i !== index) }))}
@@ -1382,6 +1401,18 @@ export function App() {
           </form>
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={confirmLeaveProduct} onOpenChange={open => { if (!open) setConfirmLeaveProduct(false) }}>
+        <AlertDialogContent aria-describedby={undefined} className="gap-inset shadow-xl sm:max-w-[330pt]">
+          <AlertDialogHeader className="gap-2 text-left sm:place-items-start">
+            <AlertDialogTitle className="text-xl">Discard unsaved changes?</AlertDialogTitle>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="pt-1">
+            <AlertDialogCancel size="lg">Cancel</AlertDialogCancel>
+            <AlertDialogAction variant="destructive" size="lg" onClick={leaveProductForStock}>Discard</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog open={deletingId !== null} onOpenChange={open => { if (!open) setDeletingId(null) }}>
         <AlertDialogContent aria-describedby={undefined} className="gap-inset shadow-xl sm:max-w-[330pt]">
