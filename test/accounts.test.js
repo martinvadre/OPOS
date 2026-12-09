@@ -65,6 +65,17 @@ test('sign-up, account settings, and register data are isolated', { skip: !proce
     assert.equal(empty.data.promptpayConfigured, false);
     const product = await call('products', 'POST', { name: 'Tea', price: 5000, addons: [] }, a.cookie);
     assert.equal(product.status, 201);
+    const duplicate = await call('products', 'POST', { name: ' tea ', price: 1000, addons: [] }, a.cookie);
+    assert.equal(duplicate.status, 409);
+    assert.equal(duplicate.data.error, 'A product with this name already exists');
+    const otherShop = await call('products', 'POST', { name: 'Tea', price: 1000, addons: [] }, b.cookie);
+    assert.equal(otherShop.status, 201);
+    assert.equal((await call(`products/${product.data.id}`, 'PUT', { name: 'TEA', price: 5000, addons: [] }, a.cookie)).status, 200);
+    const cocoa = await call('products', 'POST', { name: 'Cocoa', price: 1000, addons: [] }, b.cookie);
+    assert.equal((await call(`products/${cocoa.data.id}`, 'PUT', { name: '  TEA ', price: 1000, addons: [] }, b.cookie)).status, 409);
+    assert.equal((await call(`products/${otherShop.data.id}`, 'DELETE', {}, b.cookie)).status, 200);
+    assert.equal((await call(`products/${cocoa.data.id}`, 'DELETE', {}, b.cookie)).status, 200);
+    assert.equal((await call(`products/${product.data.id}`, 'PUT', { name: 'Tea', price: 5000, addons: [] }, a.cookie)).status, 200);
     assert.equal((await call('state', 'GET', undefined, a.cookie)).data.products[0].category, '');
     const categoryEdit = { name: 'Tea', price: 5000, addons: [], category: '  Drinks  ' };
     assert.equal((await call(`products/${product.data.id}`, 'PUT', categoryEdit, a.cookie)).status, 200);

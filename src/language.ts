@@ -128,6 +128,7 @@ export const thai: Record<string, string> = {
   'Enter a valid stock quantity and purchase cost': 'กรอกปริมาณและราคาซื้อให้ถูกต้อง',
   'Enter valid recipe quantities and stock items': 'เลือกรายการสต็อกและกรอกปริมาณในสูตรให้ถูกต้อง',
   'Stock item already exists': 'มีรายการสต็อกนี้แล้ว',
+  'A product with this name already exists': 'มีสินค้าชื่อนี้แล้ว',
   'Product': 'สินค้า', 'Category': 'หมวดหมู่', 'Price': 'ราคา', 'Add-ons': 'ของเพิ่ม',
   'Priority': 'ลำดับความสำคัญ', 'High': 'สูง', 'Medium': 'ปานกลาง', 'Low': 'ต่ำ',
   'High items appear first at checkout.': 'สินค้าที่มีลำดับสูงจะแสดงก่อนในหน้าขาย',

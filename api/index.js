@@ -12,6 +12,7 @@ const { tableState, tableMutation, productInOpenOrder, changesOrderProduct } = r
 const { manualPayments, promptpayEnabled, validManualPayments } = require('../payment-methods');
 const { validSale, recordSale, editSale } = require('../sales');
 const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('../stock');
+const { duplicateProductName } = require('../product-names');
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2, idleTimeoutMillis: 10000 });
 const platform = platformPostgres(pool);
@@ -592,6 +593,7 @@ module.exports = async function handler(req, res) {
       if (!validProduct(p)) return send(res, 400, { error: 'Enter a valid product and add-ons' });
       const result = await mutate(data => {
         if (!validProductRecipes(data, p)) return { status: 400, value: { error: 'Use valid recipe quantities; add-on stock must be in the Add-on category' } };
+        if (duplicateProductName(data.products, p.name)) return { status: 409, value: { error: 'A product with this name already exists' } };
         const id = Math.max(0, ...data.products.map(p => p.id)) + 1;
         data.products.push({ id, name: p.name.trim(), price: p.price, priority: p.priority || 'medium', recipe: p.recipe || [], addons: p.addons.map(a => ({ name: a.name.trim(), price: a.price, recipe: a.recipe || [] })), category: p.category?.trim() || '', image: typeof p.image === 'string' ? p.image : '', active: true, hidden: false });
         return { status: 201, value: { id }, save: true };
@@ -606,6 +608,7 @@ module.exports = async function handler(req, res) {
         const current = data.products.find(p => p.id === Number(match[1]) && p.active);
         if (!current) return { status: 404, value: { error: 'Product not found' } };
         if (!validProductRecipes(data, p, current)) return { status: 400, value: { error: 'Use valid recipe quantities; add-on stock must be in the Add-on category' } };
+        if (duplicateProductName(data.products, p.name, current.id)) return { status: 409, value: { error: 'A product with this name already exists' } };
         if (changesOrderProduct(current, p) && productInOpenOrder(data, current.id)) return { status: 409, value: { error: 'Finish open table orders before changing this product' } };
         Object.assign(current, { name: p.name.trim(), price: p.price, addons: p.addons.map(a => ({ name: a.name.trim(), price: a.price, recipe: a.recipe ?? current.addons?.find(addon => addon.name.toLowerCase() === a.name.trim().toLowerCase())?.recipe ?? [] })), ...(p.category !== undefined ? { category: p.category.trim() } : {}), ...(p.priority !== undefined ? { priority: p.priority } : {}), ...(p.image !== undefined ? { image: p.image } : {}), ...(p.recipe !== undefined ? { recipe: p.recipe } : {}) });
         return { status: 200, value: { ok: true }, save: true };
