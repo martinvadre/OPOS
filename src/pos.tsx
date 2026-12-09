@@ -11,6 +11,7 @@ import cocoaImg from '@/assets/cocoa.png'
 import thaiTeaImg from '@/assets/thai-tea.png'
 
 const productImages: Record<string, string> = { 'thai tea': thaiTeaImg, cocoa: cocoaImg }
+const duplicateProductMessage = 'A product with this name already exists'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { AnimatedSize } from '@/components/ui/animated-size'
@@ -787,6 +788,11 @@ export function App() {
     event.preventDefault()
     setProductError('')
     if (!form.name.trim() || !/^\d+(\.\d{1,2})?$/.test(form.price)) return setProductError('Enter a product name and valid price')
+    if (products.some(product => product.id !== editingId && product.name.trim().toLowerCase() === form.name.trim().toLowerCase())) {
+      setProductError(duplicateProductMessage)
+      document.getElementById('product-name')?.focus()
+      return
+    }
     if (form.addons.some(addon => addon.recipe.some(line => !addonStock.some(item => item.id === line.stockId)))) return setProductError('Choose stock items from the Add-on category for add-ons')
     if (form.addons.some(addon => !addon.name.trim() || !/^\d+(\.\d{1,2})?$/.test(addon.price))) return setProductError('Enter a name and valid price for each add-on')
     setBusy(true)
@@ -797,7 +803,11 @@ export function App() {
       setProductDialog(false)
       await refresh()
       setNotice({ text: editingId ? 'Product updated' : 'Product added', error: false })
-    } catch (cause) { setProductError(cause instanceof Error ? cause.message : String(cause)) }
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : String(cause)
+      setProductError(message)
+      if (message === duplicateProductMessage) document.getElementById('product-name')?.focus()
+    }
     finally { setBusy(false) }
   }
   async function deleteProduct() {
@@ -1354,7 +1364,11 @@ export function App() {
             <DialogClose asChild><Button type="button" variant="ghost" size="icon" aria-label="Close" className="size-11 shrink-0 text-primary-ink"><X /></Button></DialogClose>
           </DialogHeader>
           <form onSubmit={saveProduct} className="min-h-0 min-w-0 space-y-5 overflow-y-auto overscroll-contain px-inset pt-1 pb-inset">
-            <div className="space-y-2"><Label htmlFor="product-name" className="gap-1">Product name</Label><Input className="h-10" id="product-name" value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} required maxLength={120} /></div>
+            <div className="space-y-2">
+              <Label htmlFor="product-name" className="gap-1">Product name</Label>
+              <Input className="h-10" id="product-name" value={form.name} aria-invalid={productError === duplicateProductMessage || undefined} aria-describedby={productError === duplicateProductMessage ? 'product-name-error' : undefined} onChange={event => { setForm({ ...form, name: event.target.value }); if (productError === duplicateProductMessage) setProductError('') }} required maxLength={120} />
+              {productError === duplicateProductMessage && <p id="product-name-error" role="alert" className="text-sm text-destructive">{productError}</p>}
+            </div>
             <div className="space-y-2"><Label htmlFor="product-category">Category <span className="text-muted-foreground">(optional)</span></Label><Input className="h-10" id="product-category" placeholder="e.g. Drinks" value={form.category} maxLength={60} onChange={event => setForm({ ...form, category: event.target.value })} />{suggestedCategories.length > 0 && <div className="space-y-2"><p className="text-xs text-muted-foreground">Existing categories</p><div className="flex flex-wrap gap-2">{suggestedCategories.map(category => <Button key={category} type="button" size="sm" variant="outline" className="max-w-full" onClick={() => setForm(current => ({ ...current, category }))}><span className="truncate" translate="no">{category}</span></Button>)}</div></div>}</div>
             <div className="space-y-2"><Label htmlFor="product-price" className="gap-1">Price</Label><Input className="h-10" id="product-price" type="number" min="0" step="0.01" value={form.price} onChange={event => setForm({ ...form, price: event.target.value })} required /></div>
             <div className="space-y-2"><Label htmlFor="product-priority">Priority <span className="text-muted-foreground">(optional)</span></Label><Select id="product-priority" className="h-10 border border-input shadow-none" value={form.priority} onChange={event => setForm({ ...form, priority: event.target.value as Priority })}><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></Select></div>
@@ -1377,7 +1391,7 @@ export function App() {
                 </label>
               </div>
             </div>
-            {productError && <p role="alert" className="text-sm text-destructive">{productError}</p>}
+            {productError && productError !== duplicateProductMessage && <p role="alert" className="text-sm text-destructive">{productError}</p>}
             <DialogFooter className="pt-1"><Button size="lg" type="submit" disabled={busy}>{editingId ? 'Save changes' : 'Add product'}</Button></DialogFooter>
           </form>
         </DialogContent>

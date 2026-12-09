@@ -13,6 +13,7 @@ const { tableState, tableMutation, productInOpenOrder, changesOrderProduct } = r
 const { manualPayments, promptpayEnabled, validManualPayments } = require('./payment-methods');
 const { validSale, recordSale, editSale } = require('./sales');
 const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('./stock');
+const { duplicateProductName } = require('./product-names');
 
 const dataDir = process.env.POS_DATA_DIR || __dirname;
 const passwordFile = path.join(dataDir, 'password.hash');
@@ -535,6 +536,7 @@ async function handler(req, res) {
       if (!validProduct(p)) return send(res, 400, { error: 'Enter a valid product and add-ons' });
       if (!validProductRecipes(data, p)) return send(res, 400, { error: 'Use valid recipe quantities; add-on stock must be in the Add-on category' });
       const next = structuredClone(data);
+      if (duplicateProductName(next.products, p.name)) return send(res, 409, { error: 'A product with this name already exists' });
       const id = Math.max(0, ...next.products.map(p => p.id)) + 1;
       next.products.push({ id, name: p.name.trim(), price: p.price, priority: p.priority || 'medium', recipe: p.recipe || [], addons: p.addons.map(a => ({ name: a.name.trim(), price: a.price, recipe: a.recipe || [] })), category: p.category?.trim() || '', image: typeof p.image === 'string' ? p.image : '', active: true, hidden: false });
       save(next);
@@ -548,6 +550,7 @@ async function handler(req, res) {
       const current = next.products.find(p => p.id === Number(match[1]) && p.active);
       if (!current) return send(res, 404, { error: 'Product not found' });
       if (!validProductRecipes(data, p, current)) return send(res, 400, { error: 'Use valid recipe quantities; add-on stock must be in the Add-on category' });
+      if (duplicateProductName(next.products, p.name, current.id)) return send(res, 409, { error: 'A product with this name already exists' });
       if (changesOrderProduct(current, p) && productInOpenOrder(next, current.id)) return send(res, 409, { error: 'Finish open table orders before changing this product' });
       Object.assign(current, { name: p.name.trim(), price: p.price, addons: p.addons.map(a => ({ name: a.name.trim(), price: a.price, recipe: a.recipe ?? current.addons?.find(addon => addon.name.toLowerCase() === a.name.trim().toLowerCase())?.recipe ?? [] })), ...(p.category !== undefined ? { category: p.category.trim() } : {}), ...(p.priority !== undefined ? { priority: p.priority } : {}), ...(p.image !== undefined ? { image: p.image } : {}), ...(p.recipe !== undefined ? { recipe: p.recipe } : {}) });
       save(next);

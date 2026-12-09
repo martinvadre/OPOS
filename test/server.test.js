@@ -49,6 +49,11 @@ test('add-ons, promotions, hidden products, and sales persist without double cou
     assert.equal((await call('login', 'POST', { username: 'shop.owner', password: 'changed-password-123' })).status, 200);
     const product = await call('products', 'POST', { name: 'Tea', price: 250, addons: [{ name: 'Cream cheese', price: 1000 }] });
     assert.equal(product.status, 201);
+    const duplicateTea = await call('products', 'POST', { name: '  tEa ', price: 100, addons: [] });
+    assert.equal(duplicateTea.status, 409);
+    assert.equal(duplicateTea.data.error, 'A product with this name already exists');
+    assert.equal((await call(`products/${product.data.id}`, 'PUT', { name: 'TEA', price: 250, addons: [{ name: 'Cream cheese', price: 1000 }] })).status, 200);
+    assert.equal((await call(`products/${product.data.id}`, 'PUT', { name: 'Tea', price: 250, addons: [{ name: 'Cream cheese', price: 1000 }] })).status, 200);
     assert.equal((await call('state')).data.products[0].category, '');
     assert.equal((await call('state')).data.products[0].priority, 'medium');
     const categoryEdit = { name: 'Tea', price: 250, addons: [{ name: 'Cream cheese', price: 1000 }], category: '  Drinks  ' };
@@ -118,6 +123,8 @@ test('add-ons, promotions, hidden products, and sales persist without double cou
     assert.equal((await call('sales', 'POST', order)).data.id, first.data.id);
     assert.equal(fs.statSync(path.join(dir, 'credentials.json')).mode & 0o777, 0o600);
     const second = await call('products', 'POST', { name: 'Coffee', price: 300, addons: [] });
+    assert.equal((await call(`products/${second.data.id}`, 'PUT', { name: 'tea', price: 300, addons: [] })).status, 409);
+    assert.equal((await call('state')).data.products.find(item => item.id === second.data.id).name, 'Coffee');
     assert.equal((await call('promotions', 'POST', { name: 'Invalid scope', type: 'fixed', value: 100, productIds: [9999] })).status, 400);
     assert.equal((await call('promotions', 'POST', { name: 'Empty scope', type: 'fixed', value: 100, productIds: [] })).status, 400);
     const scoped = await call('promotions', 'POST', { name: 'Tea only', type: 'percent', value: 10, productIds: [product.data.id] });
