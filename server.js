@@ -13,6 +13,7 @@ const { tableState, tableMutation, productInOpenOrder, changesOrderProduct } = r
 const { manualPayments, promptpayEnabled, validManualPayments } = require('./payment-methods');
 const { validSale, recordSale, editSale } = require('./sales');
 const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('./stock');
+const { parseJsonBody, readRawBody, clientBodyError } = require('./request-body');
 
 const dataDir = process.env.POS_DATA_DIR || __dirname;
 const passwordFile = path.join(dataDir, 'password.hash');
@@ -151,9 +152,10 @@ const validAddons = addons => Array.isArray(addons) && addons.length <= 20 && ad
 const validProduct = p => p && typeof p.name === 'string' && p.name.trim().length > 0 && p.name.trim().length <= 120 && Number.isSafeInteger(p.price) && p.price >= 0 && p.price <= 100000000 && validAddons(p.addons) && (p.category === undefined || (typeof p.category === 'string' && p.category.trim().length <= 60)) && (p.priority === undefined || ['high', 'medium', 'low'].includes(p.priority)) && (p.image === undefined || (typeof p.image === 'string' && p.image.length <= 2000000));
 const sameOrigin = req => !req.headers.origin || req.headers.origin === `http://${req.headers.host}` || req.headers.origin === `https://${req.headers.host}`;
 async function body(req) {
-  let raw = '';
-  for await (const chunk of req) { raw += chunk; if (raw.length > 2500000) throw new Error('Request too large'); }
-  return JSON.parse(raw || '{}');
+  if (Object.hasOwn(req, 'oposJsonBody')) return req.oposJsonBody;
+  const value = parseJsonBody(await readRawBody(req));
+  req.oposJsonBody = value;
+  return value;
 }
 async function handler(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
@@ -260,6 +262,7 @@ async function handler(req, res) {
     return send(res, 200, { profiles });
   }
   if (url.pathname.startsWith('/api/')) {
+    if (!['GET', 'HEAD'].includes(req.method)) await body(req);
     const register = url.pathname.startsWith('/api/register/');
     let branchId = req.headers['x-opos-branch'] || 'main';
     let registerName, registerId, registerRole, accountId;
@@ -603,6 +606,10 @@ async function handler(req, res) {
   fs.createReadStream(path.join(distDir, file)).pipe(res);
 }
 // shortcut: one Mac server owns the data file; use a database if multiple server processes are needed.
-const server = http.createServer((req, res) => handler(req, res).catch(error => send(res, error instanceof SyntaxError ? 400 : 500, { error: error instanceof SyntaxError ? 'Invalid JSON' : 'Server error' })));
+const server = http.createServer((req, res) => handler(req, res).catch(error => {
+  const clientError = clientBodyError(error);
+  if (clientError) return send(res, clientError.status, { error: clientError.error });
+  return send(res, 500, { error: 'Server error' });
+}));
 if (require.main === module) server.listen(Number(process.env.PORT || 3000), process.env.POS_HOST || '127.0.0.1', () => console.log(`OPOS running on port ${process.env.PORT || 3000}`));
 module.exports = server;
