@@ -47,14 +47,28 @@ test('add-ons, promotions, hidden products, and sales persist without double cou
     assert.equal((await call('session')).status, 401);
     assert.equal((await call('login', 'POST', { username: 'admin', password: 'test-password-123' })).status, 401);
     assert.equal((await call('login', 'POST', { username: 'shop.owner', password: 'changed-password-123' })).status, 200);
-    const product = await call('products', 'POST', { name: 'Tea', price: 250, addons: [{ name: 'Cream cheese', price: 1000 }] });
+    const unlinked = await call('products', 'POST', { name: 'Tea', price: 250, addons: [{ name: 'Cream cheese', price: 1000 }] });
+    assert.equal(unlinked.status, 400);
+    assert.equal(unlinked.data.error, 'Link each add-on to a stock item in the Add-on category');
+    const leaves = await call('stock', 'POST', { name: 'Tea leaves', category: 'Ingredient', unit: 'g', quantity: 100, cost: 1000 });
+    assert.equal((await call('products', 'POST', { name: 'Tea', price: 250, addons: [{ name: 'Cream cheese', price: 1000, recipe: [{ stockId: leaves.data.id, quantity: 10 }] }] })).data.error, 'Link each add-on to a stock item in the Add-on category');
+    assert.equal((await call('products', 'POST', { name: 'Tea', price: 250, addons: [{ name: 'Cream cheese', price: 1000, recipe: [] }] })).status, 400);
+    const cream = await call('stock', 'POST', { name: 'Cream cheese', category: 'Add-on', unit: 'g', quantity: 1000, cost: 5000 });
+    assert.equal(cream.status, 201);
+    const creamRecipe = [{ stockId: cream.data.id, quantity: 10 }];
+    const product = await call('products', 'POST', { name: 'Tea', price: 250, addons: [{ name: 'Cream cheese', price: 1000, recipe: creamRecipe }] });
     assert.equal(product.status, 201);
+    assert.deepEqual((await call('state')).data.products[0].addons[0].recipe, creamRecipe);
+    assert.equal((await call(`products/${product.data.id}`, 'PUT', { name: 'Tea', price: 250, addons: [{ name: 'Cream cheese', price: 1000, recipe: [] }] })).status, 400);
+    assert.equal((await call(`products/${product.data.id}`, 'PUT', { name: 'Tea', price: 250, addons: [{ name: 'Oat milk', price: 1000 }] })).status, 400);
+    assert.equal((await call('state')).data.products[0].addons[0].name, 'Cream cheese');
     assert.equal((await call('state')).data.products[0].category, '');
     assert.equal((await call('state')).data.products[0].priority, 'medium');
     const categoryEdit = { name: 'Tea', price: 250, addons: [{ name: 'Cream cheese', price: 1000 }], category: '  Drinks  ' };
     assert.equal((await call(`products/${product.data.id}`, 'PUT', { ...categoryEdit, priority: 'urgent' })).status, 400);
     assert.equal((await call(`products/${product.data.id}`, 'PUT', { ...categoryEdit, priority: 'high' })).status, 200);
     assert.equal((await call('state')).data.products[0].priority, 'high');
+    assert.deepEqual((await call('state')).data.products[0].addons[0].recipe, creamRecipe);
     assert.equal((await call(`products/${product.data.id}`, 'PUT', categoryEdit)).status, 200);
     assert.equal((await call('state')).data.products[0].category, 'Drinks');
     assert.equal((await call('products', 'POST', { ...categoryEdit, category: 123 })).status, 400);
@@ -225,6 +239,8 @@ test('add-ons, promotions, hidden products, and sales persist without double cou
     assert.equal((await call('settings', 'PUT', { promptpayEnabled: true })).status, 200);
     assert.equal((await call('promptpay?amount=500')).status, 200);
 
+    assert.equal((await call(`stock/${leaves.data.id}`, 'DELETE')).status, 200);
+    assert.equal((await call(`stock/${cream.data.id}`, 'DELETE')).status, 200);
     const milk = await call('stock', 'POST', { name: 'Condensed milk', unit: 'ml', quantity: 2000, cost: 50000 });
     const cups = await call('stock', 'POST', { name: '16 oz cup', unit: 'pcs', quantity: 2, cost: 600 });
     assert.equal(milk.status, 201);
