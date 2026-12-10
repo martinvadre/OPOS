@@ -23,6 +23,13 @@ type Shop = { name: string; nextBranchCode: string; branches: Branch[] }
 
 const pinPattern = '[0-9]{4}([0-9]{2})?'
 const pinLengthHint = '4 or 6 digits'
+const pairingRequestError = 'Couldn’t get a pairing code.'
+
+function pairingFailureMessage(cause: unknown) {
+  const message = cause instanceof Error ? cause.message : ''
+  if (!message || message === 'Failed to fetch' || message === 'Load failed' || message === 'NetworkError when attempting to fetch resource.' || message === 'Request failed') return pairingRequestError
+  return message
+}
 
 export function RegisterAccess({ request, onUnlock }: { request: Request; onUnlock: () => Promise<void> }) {
   const [pairing, setPairing] = useState<Pairing | null>(null)
@@ -38,7 +45,7 @@ export function RegisterAccess({ request, onUnlock }: { request: Request; onUnlo
     setError('')
     setBusy(true)
     try { setPairing(await request<Pairing>('pair', 'POST')) }
-    catch (cause) { setError((cause as Error).message) }
+    catch (cause) { setError(pairingFailureMessage(cause)) }
     finally { starting.current = false; setBusy(false) }
   }
 
@@ -90,18 +97,20 @@ export function RegisterAccess({ request, onUnlock }: { request: Request; onUnlo
           <Input id="register-pin" type="password" inputMode="numeric" pattern={pinPattern} title={pinLengthHint} maxLength={6} autoComplete="off" value={pin} onChange={event => setPin(event.target.value)} required />
           <Button className="min-h-[44pt] w-full" disabled={busy}>Unlock</Button>
         </form> : <>
-          <div className="mx-auto aspect-square w-[180pt] max-w-full bg-muted" aria-hidden={pairing?.qr ? undefined : true}>
-            {pairing?.qr && <img src={pairing.qr} alt="Scan to approve this register" width={240} height={240} className="size-full" />}
+          <div className="relative mx-auto aspect-square w-[180pt] max-w-full overflow-hidden bg-muted">
+            {pairing?.qr
+              ? <img src={pairing.qr} alt="Scan to approve this register" width={240} height={240} className="size-full" />
+              : error && <p role="alert" className="absolute inset-0 grid place-items-center px-3 text-center text-sm text-balance text-destructive">{error}</p>}
           </div>
           <p className="text-center text-sm text-balance text-muted-foreground">Scan with an owner’s device or share this code with the owner.</p>
           <p className="min-h-[15pt] text-center font-mono text-xl leading-none font-semibold tracking-widest" translate="no">{pairing?.code || '\u00a0'}</p>
           <p className="min-h-[1.25em] text-center text-sm text-muted-foreground" role="status">{pairing?.code ? 'Waiting for approval' : '\u00a0'}</p>
           {pairing?.code ? <Button asChild className="min-h-[44pt] w-full">
             <a href={`/manage#pair=${pairing.code}`} target="_blank" rel="noopener">Approve on this browser</a>
-          </Button> : <Button type="button" className="min-h-[44pt] w-full" disabled={busy} onClick={start}>{busy ? 'Loading…' : 'Get pairing code'}</Button>}
+          </Button> : <Button type="button" className="min-h-[44pt] w-full" disabled={busy} onClick={start}>{busy ? 'Loading…' : error ? 'Try again' : 'Get pairing code'}</Button>}
           <a href="/manage" className="inline-flex min-h-[44pt] w-full items-center justify-center px-3 text-center text-sm font-medium text-primary-ink underline underline-offset-2">Shop owner? Sign in or create an account</a>
         </>}
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        {error && pairing?.paired && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </CardContent>
     </Card>
   </main>
