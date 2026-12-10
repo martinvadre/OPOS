@@ -12,7 +12,8 @@ const { tableState, tableMutation, productInOpenOrder, changesOrderProduct } = r
 const { manualPayments, promptpayEnabled, validManualPayments } = require('../payment-methods');
 const { validSale, recordSale, editSale } = require('../sales');
 const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('../stock');
-const { billingConfig, billingView, saleBlocked, parseSignedEvent, readRawBody, checkoutResponse, portalResponse, priceResponse, requestOrigin } = require('../billing');
+const { billingConfig, billingView, saleBlocked, parseSignedEvent, readRawBody, checkoutResponse, portalResponse, priceResponse, requestOrigin, warnBillingConfig } = require('../billing');
+warnBillingConfig();
 const { applyPostgresBillingEvent } = require('../billing-postgres');
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2, idleTimeoutMillis: 10000 });
@@ -441,7 +442,8 @@ module.exports = async function handler(req, res) {
     if (!register && route === 'billing/checkout' && req.method === 'POST') {
       const { rows } = await pool.query('SELECT c.email, s.payload FROM pos_credentials c JOIN pos_state s ON s.id = c.id WHERE c.id = $1', [accountId]);
       if (!rows.length) return send(res, 404, { error: 'Shop not found' });
-      const result = await checkoutResponse({ billing: rows[0].payload.billing, accountId, email: rows[0].email, origin: requestOrigin(req, true) });
+      const input = await readBody();
+      const result = await checkoutResponse({ billing: rows[0].payload.billing, accountId, email: rows[0].email, origin: requestOrigin(req, true), interval: input?.interval });
       return send(res, result.status, result.body);
     }
     if (!register && route === 'billing/portal' && req.method === 'POST') {

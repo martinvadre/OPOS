@@ -203,6 +203,8 @@ export const thai: Record<string, string> = {
   'Prices are in baht. Blank prices become ฿0. Existing item names are skipped.': 'ราคาเป็นบาท ช่องราคาที่ว่างจะเป็น ฿0 และข้ามชื่อสินค้าที่มีอยู่แล้ว',
   'Columns: Product, Category, Price, Add-ons. Product names are required; Price can be blank. Add-ons: Cream cheese:10|Pearls:5.': 'คอลัมน์: สินค้า หมวดหมู่ ราคา ของเพิ่ม ต้องใส่ชื่อสินค้า ส่วนราคาเว้นว่างได้ ตัวอย่างของเพิ่ม: Cream cheese:10|Pearls:5',
   'Billing': 'การชำระเงิน',
+  'Monthly': 'รายเดือน',
+  'Yearly': 'รายปี',
   'OPOS Monthly': 'OPOS รายเดือน',
   'OPOS Yearly': 'OPOS รายปี',
   'OPOS Weekly': 'OPOS รายสัปดาห์',
@@ -259,6 +261,8 @@ export const thai: Record<string, string> = {
   'Subscribe before managing billing': 'สมัครใช้งานก่อนจัดการการชำระเงิน',
   'Billing is managed by the shop owner': 'เจ้าของร้านเป็นผู้จัดการการเรียกเก็บเงิน',
   'Billing is not configured': 'ยังไม่ได้ตั้งค่าการเรียกเก็บเงิน',
+  'Yearly billing is not available': 'ยังไม่มีแพ็กเกจรายปี',
+  'Choose a monthly or yearly plan': 'เลือกแพ็กเกจรายเดือนหรือรายปี',
   '/ month': '/ เดือน',
   '/ year': '/ ปี',
   '/ week': '/ สัปดาห์',
@@ -320,6 +324,10 @@ function billingPhrase(text: string) {
   if (bannerTrial) return `ช่วงทดลองใช้ฟรีจะสิ้นสุดใน ${billingDayWords(bannerTrial[1])} (${billingThaiDate(bannerTrial[2])})`
   const bannerTrialToday = /^Your free trial ends today \((.+)\)\.$/.exec(text)
   if (bannerTrialToday) return `ช่วงทดลองใช้ฟรีจะสิ้นสุดวันนี้ (${billingThaiDate(bannerTrialToday[1])})`
+  const save = /^Save (.+) a year$/.exec(text)
+  if (save) return `ประหยัด ${save[1]} ต่อปี`
+  const oposLine = /^OPOS · (.+)$/.exec(text)
+  if (oposLine) return `OPOS · ${billingThaiPrice(oposLine[1])}`
   const planLine = /^(OPOS Monthly|OPOS Yearly|OPOS Weekly|OPOS Daily) · (.+)$/.exec(text)
   if (planLine) {
     const names: Record<string, string> = { 'OPOS Monthly': 'OPOS รายเดือน', 'OPOS Yearly': 'OPOS รายปี', 'OPOS Weekly': 'OPOS รายสัปดาห์', 'OPOS Daily': 'OPOS รายวัน' }

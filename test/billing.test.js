@@ -65,11 +65,20 @@ test('subscription events map to the billing card states', () => {
   const day = 86400;
   const view = (record, env = stripeEnv) => billing.billingView(record, env, now);
   assert.equal(view({ status: 'trialing', trialEnd: now / 1000 + 3 * day + 10 }).state, 'trial');
-  assert.equal(view({ status: 'trialing', trialEnd: now / 1000 + 3 * day + 10 }).daysLeft, 3);
+  assert.equal(view({ status: 'trialing', trialEnd: now / 1000 + 3 * day + 10 }).daysLeft, 4);
   assert.equal(view({ status: 'trialing', cancelAtPeriodEnd: true, currentPeriodEnd: now / 1000 + day }).state, 'ending');
   assert.equal(view({ status: 'active' }).state, 'active');
   assert.equal(view({ status: 'active', cancelAtPeriodEnd: true, currentPeriodEnd: now / 1000 + 100 }).state, 'ending');
-  assert.equal(view({ status: 'active', cancelAtPeriodEnd: true, currentPeriodEnd: now / 1000 + 100 }).daysLeft, 0);
+  const almostFive = Math.floor((now + 5 * 86400000 - 1000) / 1000);
+  assert.equal(view({ status: 'trialing', trialEnd: almostFive }).daysLeft, 5);
+  const laterToday = new Date(now);
+  laterToday.setHours(23, 30, 0, 0);
+  const earlierToday = new Date(laterToday);
+  earlierToday.setHours(8, 0, 0, 0);
+  assert.equal(billing.billingView({ status: 'trialing', trialEnd: Math.floor(laterToday.getTime() / 1000) }, stripeEnv, earlierToday.getTime()).daysLeft, 0);
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  assert.equal(billing.billingView({ status: 'trialing', trialEnd: Math.floor(yesterday.getTime() / 1000) }, stripeEnv, now).daysLeft, null);
   assert.equal(view({ status: 'past_due' }).state, 'past_due');
   assert.equal(view({ status: 'unpaid' }, { ...stripeEnv, OPOS_BILLING_ENFORCE: '1' }).locked, true);
   assert.equal(view({ status: 'past_due' }, { ...stripeEnv, OPOS_BILLING_ENFORCE: '1' }).locked, false);
@@ -80,6 +89,17 @@ test('subscription events map to the billing card states', () => {
   const shop = {};
   const active = billing.reduceBilling(shop, subscriptionEvent('active', {}, 10));
   assert.equal(active.billing.status, 'active');
+  const other = billing.reduceBilling({ billing: { ...active.billing, subscriptionId: 'sub_fixture', customerId: 'cus_fixture' } }, subscriptionEvent('past_due', { id: 'sub_otherfixture' }, 30));
+  assert.equal(other.ignored, true);
+  assert.equal(other.billing.subscriptionId, 'sub_fixture');
+  assert.equal(other.billing.status, 'active');
+  const replaced = billing.reduceBilling({ billing: { ...active.billing, status: 'canceled', subscriptionId: 'sub_fixture' } }, { ...subscriptionEvent('active', { id: 'sub_newfixture' }, 40), type: 'customer.subscription.created' });
+  assert.equal(replaced.ignored, false);
+  assert.equal(replaced.billing.subscriptionId, 'sub_newfixture');
+  assert.equal(replaced.billing.status, 'active');
+  const blockedCheckout = billing.reduceBilling({ billing: active.billing }, { type: 'checkout.session.completed', created: 41, data: { object: { mode: 'subscription', customer: 'cus_fixture', subscription: 'sub_newfixture', metadata: { accountId: '1' } } } });
+  assert.equal(blockedCheckout.ignored, true);
+  assert.equal(blockedCheckout.billing.subscriptionId, 'sub_fixture');
   const older = billing.reduceBilling({ billing: active.billing }, subscriptionEvent('canceled', {}, 9));
   assert.equal(older.ignored, true);
   assert.equal(older.billing.status, 'active');
@@ -126,9 +146,44 @@ test('checkout uses the configured Stripe price and portal stays on Stripe hosts
       return { ok: true, json: async () => ({ unit_amount: 39900, currency: 'thb', recurring: { interval: 'month', interval_count: 1, trial_period_days: 14 } }) };
     },
   });
-  assert.deepEqual(price, { amount: 39900, currency: 'thb', interval: 'month', intervalCount: 1, trialPeriodDays: 14 });
+  assert.deepEqual(price, { amount: 39900, currency: 'thb', interval: 'month', intervalCount: 1 });
   const missing = await billing.priceResponse({ env: {} });
   assert.equal(missing.status, 404);
+  const yearlyEnv = { ...stripeEnv, STRIPE_PRICE_ID_YEARLY: 'price_yearfixture', OPOS_BILLING_TRIAL_DAYS: '14' };
+  assert.equal(billing.billingConfig(stripeEnv).yearlyPriceId, '');
+  assert.equal(billing.billingConfig(yearlyEnv).yearlyPriceId, 'price_yearfixture');
+  assert.equal(billing.billingConfig({ ...stripeEnv, STRIPE_PRICE_ID_YEARLY: 'price_x' }).yearlyPriceId, '');
+  assert.equal(billing.billingConfig(stripeEnv).trialDays, 0);
+  assert.equal(billing.billingConfig({ ...stripeEnv, OPOS_BILLING_TRIAL_DAYS: '0' }).trialDays, 0);
+  assert.equal(billing.yearlySavings({ amount: 100, currency: 'thb' }, { amount: 1000, currency: 'thb' }), 200);
+  assert.equal(billing.yearlySavings({ amount: 100, currency: 'thb' }, { amount: 1200, currency: 'thb' }), null);
+  assert.equal(billing.yearlySavings({ amount: 100, currency: 'thb' }, { amount: 1000, currency: 'usd' }), null);
+  let urls = [];
+  const catalog = await billing.priceResponse({
+    env: yearlyEnv,
+    fetchImpl: async (url) => {
+      urls.push(url);
+      const yearly = String(url).endsWith('price_yearfixture');
+      return { ok: true, json: async () => ({ unit_amount: yearly ? 1000 : 100, currency: 'thb', recurring: { interval: yearly ? 'year' : 'month', interval_count: 1 } }) };
+    },
+  });
+  assert.equal(catalog.body.yearly.interval, 'year');
+  assert.equal(catalog.body.monthly.interval, 'month');
+  assert.equal(catalog.body.trialDays, 14);
+  assert.equal(urls.length, 2);
+  const monthOnly = await billing.priceResponse({ env: stripeEnv, fetchImpl: async () => ({ ok: true, json: async () => ({ unit_amount: 100, currency: 'thb', recurring: { interval: 'month', interval_count: 1 } }) }) });
+  assert.equal(monthOnly.body.yearly, null);
+  let yearlyBody = '';
+  const yearlyCheckout = await billing.checkoutResponse({
+    billing: {}, accountId: 7, origin: 'https://shop.example', interval: 'year', env: yearlyEnv,
+    fetchImpl: async (_url, options) => { yearlyBody = decodeURIComponent(String(options.body)); return { ok: true, json: async () => ({ url: 'https://checkout.stripe.com/c/pay/cs_year' }) }; },
+  });
+  assert.equal(yearlyCheckout.status, 200);
+  assert.match(yearlyBody, /line_items\[0\]\[price\]=price_yearfixture/);
+  assert.match(yearlyBody, /trial_period_days\]=14/);
+  assert.equal((await billing.checkoutResponse({ billing: {}, accountId: 7, origin: 'https://shop.example', interval: 'year', env: stripeEnv, fetchImpl })).status, 400);
+  assert.equal(billing.billingSetupNotes({}).length, 0);
+  assert.match(billing.billingSetupNotes({ STRIPE_SECRET_KEY: 'sk_test_short' }).join(' '), /at least 8/);
 });
 
 test('webhook updates the matching shop and ignores a bad signature', async () => {
@@ -169,6 +224,10 @@ test('postgres billing update stores the webhook status', async () => {
   const result = await applyPostgresBillingEvent({ connect: async () => client }, subscriptionEvent('past_due'));
   assert.equal(result.status, 200);
   assert.equal(state.get(1).billing.status, 'past_due');
+  const ignored = await applyPostgresBillingEvent({ connect: async () => client }, subscriptionEvent('active', { id: 'sub_otherfixture' }, 80));
+  assert.equal(ignored.body.ignored, true);
+  assert.equal(state.get(1).billing.subscriptionId, 'sub_fixture');
+  assert.equal(state.get(1).billing.status, 'past_due');
 });
 
 test('.env.local fills unset variables and does not replace existing ones', async () => {
@@ -205,7 +264,7 @@ test('file server keeps sales open unless the hard lock is on', async () => {
   async function boot(extra = {}) {
     const port = 33000 + Math.floor(Math.random() * 20000);
     const env = { ...process.env, POS_DATA_DIR: dir, PORT: String(port), OPOS_ENV_FILE: '0', ...extra };
-    for (const name of ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PRICE_ID', 'OPOS_BILLING_ENFORCE']) {
+    for (const name of ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PRICE_ID', 'STRIPE_PRICE_ID_YEARLY', 'OPOS_BILLING_TRIAL_DAYS', 'OPOS_BILLING_ENFORCE']) {
       if (!(name in extra)) delete env[name];
     }
     const child = spawn(process.execPath, ['server.js'], { cwd, env, stdio: 'ignore' });
@@ -271,6 +330,19 @@ test('file server keeps sales open unless the hard lock is on', async () => {
   } finally {
     await new Promise(resolve => { locked.child.once('exit', resolve); locked.child.kill(); });
   }
+});
+
+test('local signer matches webhook verification', async () => {
+  const payload = '{"id":"evt_local"}';
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'scripts', 'stripe-sign.js')], {
+    env: { ...process.env, STRIPE_WEBHOOK_SECRET: webhookSecret },
+    stdio: ['pipe', 'pipe', 'inherit'],
+  });
+  child.stdin.end(payload);
+  let header = '';
+  child.stdout.on('data', chunk => { header += chunk; });
+  assert.equal(await new Promise(resolve => child.on('exit', resolve)), 0);
+  assert.equal(billing.verifyStripeSignature(payload, header.trim(), webhookSecret), true);
 });
 
 test('api webhook rejects a bad signature without a database', async () => {

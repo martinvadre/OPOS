@@ -34,11 +34,34 @@ Shops redeem codes in **Settings → OPOS offers**. OPOS records the redeemed of
 
 ## Subscription billing
 
-OPOS can charge each shop a recurring subscription through Stripe Checkout. Stripe is optional. When `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_PRICE_ID` are all unset or invalid, billing stays off and shops use OPOS exactly as before.
+OPOS can charge each shop a recurring subscription through Stripe Checkout. Stripe is optional. When `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, or `STRIPE_PRICE_ID` is unset or not in the expected format, billing stays off and every shop keeps working as before. A value that is present but malformed is logged at startup. Each secret or price id needs at least 8 letters or digits after `sk_test_`, `sk_live_`, or `whsec_`, and at least 3 after `price_`. Dummy test values have to meet that length.
 
-The price is the Stripe Price id in `STRIPE_PRICE_ID`. OPOS does not store an amount. Shops open **Settings → Billing**, which stays hidden until billing is configured. Checkout and the Customer Portal are hosted by Stripe. A signed webhook at `/api/billing/webhook` stores the Stripe subscription status. The shop UI maps `trialing`, `active`, `past_due`, `unpaid`, `canceled`, and `incomplete`. A trial allows access. `past_due` shows a banner and still allows sales. `unpaid` and `canceled` show a banner too. There is no extra grace period.
+No shop is exempt. There is no free or legacy plan. A shop that has not subscribed sees the normal subscribe state. With enforcement left off, nothing is locked.
 
-Set `OPOS_BILLING_ENFORCE=1` to show the restricted screen and refuse new sales for `unpaid` and `canceled` subscriptions. Any other value leaves sales open. Shops that have never subscribed are not locked.
+## Stripe prices to create
+
+In Stripe test mode, create one product. Add two recurring Prices on that product:
+
+- Monthly: 339 THB every month. Put that Price id in `STRIPE_PRICE_ID`.
+- Yearly: 3,390 THB every year. Put that Price id in `STRIPE_PRICE_ID_YEARLY`. Leave it unset to offer monthly only.
+
+OPOS reads the amount, currency, and interval from Stripe. It does not store 339 or 3,390. If a shop should also be able to pay in USD, add USD as a currency option on the same Price (`currency_options`). Do not create a separate Price for USD.
+
+For now, put `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`, and `STRIPE_PRICE_ID_YEARLY` on Vercel Preview only. Do not set them on Production yet.
+
+`OPOS_BILLING_ENFORCE` must stay unset for now. Setting it to `1` would refuse new sales for `unpaid` and `canceled` subscriptions. That stays off.
+
+`OPOS_BILLING_TRIAL_DAYS` stays unset, which means no trial. A positive number is sent to Checkout as `subscription_data.trial_period_days`. Trial wording is hidden when this is unset or `0`.
+
+The signed webhook is `POST /api/billing/webhook`. To sign a local payload without the Stripe npm package, write the JSON to a file and run:
+
+```
+STRIPE_WEBHOOK_SECRET=whsec_... node scripts/stripe-sign.js < event.json
+```
+
+The script prints a `Stripe-Signature` header (`t=...,v1=...`) using HMAC-SHA256 over `timestamp.payload`. Send that header with the same raw JSON body.
+
+`npm test` does not need a prior build. Run `npm run build` when you want to check the UI bundle.
 
 Stripe pay-as-you-go Billing has no monthly fee. Stripe charges its payment processing fee plus 0.7% of subscription volume on each paid invoice. Card rates depend on the country and are listed at [stripe.com/pricing](https://stripe.com/pricing). Do not enable Stripe's monthly Billing contract or a custom portal domain. OPOS discount codes are not Stripe coupons. Shop owners can enter a Stripe promotion code on Checkout when one exists in the Stripe Dashboard.
 

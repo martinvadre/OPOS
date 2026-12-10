@@ -3,20 +3,60 @@ const crypto = require('node:crypto');
 const toleranceSeconds = 300;
 const statuses = new Set(['none', 'incomplete', 'incomplete_expired', 'trialing', 'active', 'past_due', 'unpaid', 'canceled', 'paused']);
 
+const pricePattern = /^price_[A-Za-z0-9]{3,}$/;
+
+function configuredTrialDays(env) {
+  const raw = env.OPOS_BILLING_TRIAL_DAYS;
+  if (raw == null || raw === '' || raw === '0') return 0;
+  if (!/^[1-9]\d{0,3}$/.test(String(raw))) return 0;
+  const days = Number(raw);
+  return days > 0 && days <= 730 ? days : 0;
+}
+
 function billingConfig(env = process.env) {
   const secretKey = typeof env.STRIPE_SECRET_KEY === 'string' ? env.STRIPE_SECRET_KEY : '';
   const webhookSecret = typeof env.STRIPE_WEBHOOK_SECRET === 'string' ? env.STRIPE_WEBHOOK_SECRET : '';
   const priceId = typeof env.STRIPE_PRICE_ID === 'string' ? env.STRIPE_PRICE_ID : '';
+  const yearlyPriceId = typeof env.STRIPE_PRICE_ID_YEARLY === 'string' ? env.STRIPE_PRICE_ID_YEARLY : '';
   const enabled = /^sk_(test|live)_[A-Za-z0-9]{8,}$/.test(secretKey)
     && /^whsec_[A-Za-z0-9]{8,}$/.test(webhookSecret)
-    && /^price_[A-Za-z0-9]{3,}$/.test(priceId);
+    && pricePattern.test(priceId);
   return {
     enabled,
     enforce: enabled && env.OPOS_BILLING_ENFORCE === '1',
     secretKey: enabled ? secretKey : '',
     webhookSecret: enabled ? webhookSecret : '',
     priceId: enabled ? priceId : '',
+    yearlyPriceId: enabled && pricePattern.test(yearlyPriceId) ? yearlyPriceId : '',
+    trialDays: enabled ? configuredTrialDays(env) : 0,
   };
+}
+
+function billingSetupNotes(env = process.env) {
+  const secretKey = typeof env.STRIPE_SECRET_KEY === 'string' ? env.STRIPE_SECRET_KEY : '';
+  const webhookSecret = typeof env.STRIPE_WEBHOOK_SECRET === 'string' ? env.STRIPE_WEBHOOK_SECRET : '';
+  const priceId = typeof env.STRIPE_PRICE_ID === 'string' ? env.STRIPE_PRICE_ID : '';
+  const yearlyPriceId = typeof env.STRIPE_PRICE_ID_YEARLY === 'string' ? env.STRIPE_PRICE_ID_YEARLY : '';
+  if (!secretKey && !webhookSecret && !priceId && !yearlyPriceId) return [];
+  const notes = [];
+  if (!secretKey) notes.push('STRIPE_SECRET_KEY is missing.');
+  else if (!/^sk_(test|live)_[A-Za-z0-9]{8,}$/.test(secretKey)) notes.push('STRIPE_SECRET_KEY must start with sk_test_ or sk_live_ and have at least 8 letters or digits after that prefix.');
+  if (!webhookSecret) notes.push('STRIPE_WEBHOOK_SECRET is missing.');
+  else if (!/^whsec_[A-Za-z0-9]{8,}$/.test(webhookSecret)) notes.push('STRIPE_WEBHOOK_SECRET must start with whsec_ and have at least 8 letters or digits after that prefix.');
+  if (!priceId) notes.push('STRIPE_PRICE_ID is missing. It is the monthly Price id.');
+  else if (!pricePattern.test(priceId)) notes.push('STRIPE_PRICE_ID must start with price_ and have at least 3 letters or digits after that prefix.');
+  if (yearlyPriceId && !pricePattern.test(yearlyPriceId)) notes.push('STRIPE_PRICE_ID_YEARLY must start with price_ and have at least 3 letters or digits after that prefix. The yearly choice stays hidden.');
+  return notes;
+}
+
+let billingWarningLogged = false;
+function warnBillingConfig(env = process.env) {
+  if (billingWarningLogged) return;
+  const notes = billingSetupNotes(env);
+  if (!notes.length) return;
+  billingWarningLogged = true;
+  const prefix = billingConfig(env).enabled ? 'OPOS billing:' : 'OPOS billing is disabled:';
+  for (const note of notes) console.warn(`${prefix} ${note}`);
 }
 
 function storedSubscriptionStatus(record) {
@@ -25,9 +65,30 @@ function storedSubscriptionStatus(record) {
 
 function wholeDaysLeft(end, now) {
   if (!Number.isInteger(end)) return null;
-  const remaining = end * 1000 - now;
-  if (remaining <= 0) return 0;
-  return Math.floor(remaining / 86400000);
+  const endMs = end * 1000;
+  const nowDate = new Date(now);
+  const endDate = new Date(endMs);
+  const endsToday = nowDate.getFullYear() === endDate.getFullYear()
+    && nowDate.getMonth() === endDate.getMonth()
+    && nowDate.getDate() === endDate.getDate();
+  if (endsToday) return 0;
+  if (endMs <= now) return null;
+  return Math.ceil((endMs - now) / 86400000);
+}
+
+function subscriptionPlan(record, env) {
+  const config = billingConfig(env);
+  if (record?.priceId && config.yearlyPriceId && record.priceId === config.yearlyPriceId) return 'year';
+  if (record?.priceId && config.priceId && record.priceId === config.priceId) return 'month';
+  if (record?.interval === 'year' || record?.interval === 'month') return record.interval;
+  return null;
+}
+
+function yearlySavings(monthly, yearly) {
+  if (!monthly || !yearly || monthly.currency !== yearly.currency) return null;
+  if (!Number.isInteger(monthly.amount) || !Number.isInteger(yearly.amount)) return null;
+  const saved = monthly.amount * 12 - yearly.amount;
+  return saved > 0 ? saved : null;
 }
 
 function billingUi(record, now = Date.now()) {
@@ -53,12 +114,13 @@ function billingView(record, env = process.env, now = Date.now()) {
   const config = billingConfig(env);
   const ui = billingUi(record, now);
   if (!config.enabled) {
-    return { enabled: false, enforce: false, state: 'none', status: 'none', manage: false, cancelAtPeriodEnd: false, currentPeriodEnd: null, trialEnd: null, daysLeft: null, locked: false };
+    return { enabled: false, enforce: false, state: 'none', status: 'none', plan: null, manage: false, cancelAtPeriodEnd: false, currentPeriodEnd: null, trialEnd: null, daysLeft: null, locked: false };
   }
   return {
     enabled: true,
     enforce: config.enforce,
     ...ui,
+    plan: subscriptionPlan(record, env),
     locked: config.enforce && (ui.status === 'unpaid' || ui.status === 'canceled'),
   };
 }
@@ -155,7 +217,7 @@ function mapStatus(status) {
 
 function blankBilling() {
   return {
-    status: 'none', customerId: null, subscriptionId: null, priceId: null,
+    status: 'none', customerId: null, subscriptionId: null, priceId: null, interval: null,
     currentPeriodEnd: null, trialEnd: null, cancelAtPeriodEnd: false, subscriptionEventCreated: null,
   };
 }
@@ -167,11 +229,23 @@ function normalizeBilling(record) {
   billing.customerId = stripeId(record.customerId, 'cus_');
   billing.subscriptionId = stripeId(record.subscriptionId, 'sub_');
   billing.priceId = stripeId(record.priceId, 'price_');
+  billing.interval = record.interval === 'month' || record.interval === 'year' ? record.interval : null;
   billing.currentPeriodEnd = Number.isInteger(record.currentPeriodEnd) ? record.currentPeriodEnd : null;
   billing.trialEnd = Number.isInteger(record.trialEnd) ? record.trialEnd : null;
   billing.cancelAtPeriodEnd = record.cancelAtPeriodEnd === true;
   billing.subscriptionEventCreated = Number.isInteger(record.subscriptionEventCreated) ? record.subscriptionEventCreated : null;
   return billing;
+}
+
+function replaceableSubscription(billing) {
+  return billing.status === 'canceled' || billing.status === 'incomplete_expired';
+}
+
+function subscriptionEventApplies(billing, event) {
+  const incoming = stripeId(event?.data?.object?.id, 'sub_');
+  if (!incoming) return false;
+  if (!billing.subscriptionId || incoming === billing.subscriptionId) return true;
+  return replaceableSubscription(billing) && event.type === 'customer.subscription.created';
 }
 
 function reduceBilling(shop, event) {
@@ -183,6 +257,9 @@ function reduceBilling(shop, event) {
     const customerId = stripeId(session.customer, 'cus_');
     const subscriptionId = stripeId(session.subscription, 'sub_');
     if (billing.customerId && customerId && billing.customerId !== customerId) return { ignored: true, billing };
+    if (billing.subscriptionId && subscriptionId && subscriptionId !== billing.subscriptionId && !replaceableSubscription(billing)) {
+      return { ignored: true, billing };
+    }
     return { ignored: false, billing: { ...billing, customerId: customerId || billing.customerId, subscriptionId: subscriptionId || billing.subscriptionId } };
   }
   if (type !== 'customer.subscription.created' && type !== 'customer.subscription.updated' && type !== 'customer.subscription.deleted') {
@@ -191,6 +268,7 @@ function reduceBilling(shop, event) {
   const subscription = event.data?.object;
   const created = event.created;
   if (!subscription || !Number.isInteger(created)) return { ignored: true, billing };
+  if (!subscriptionEventApplies(billing, event)) return { ignored: true, billing };
   if (billing.subscriptionEventCreated != null && created < billing.subscriptionEventCreated) return { ignored: true, billing };
   const customerId = stripeId(subscription.customer, 'cus_');
   if (billing.customerId && customerId && billing.customerId !== customerId) return { ignored: true, billing };
@@ -203,6 +281,7 @@ function reduceBilling(shop, event) {
       customerId: customerId || billing.customerId,
       subscriptionId: stripeId(subscription.id, 'sub_') || billing.subscriptionId,
       priceId: stripeId(subscription.items?.data?.[0]?.price?.id, 'price_') || billing.priceId,
+      interval: ['month', 'year'].includes(subscription.items?.data?.[0]?.price?.recurring?.interval) ? subscription.items.data[0].price.recurring.interval : billing.interval,
       currentPeriodEnd: Number.isInteger(period) ? period : null,
       trialEnd: Number.isInteger(subscription.trial_end) ? subscription.trial_end : null,
       cancelAtPeriodEnd: subscription.cancel_at_period_end === true,
@@ -282,7 +361,7 @@ function usableEmail(email) {
   return typeof email === 'string' && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
 }
 
-async function createCheckoutSession({ secretKey, priceId, accountId, customerId, email, successUrl, cancelUrl, fetchImpl }) {
+async function createCheckoutSession({ secretKey, priceId, accountId, customerId, email, successUrl, cancelUrl, trialDays = 0, fetchImpl }) {
   const params = new URLSearchParams();
   params.set('mode', 'subscription');
   params.set('line_items[0][price]', priceId);
@@ -292,6 +371,7 @@ async function createCheckoutSession({ secretKey, priceId, accountId, customerId
   params.set('client_reference_id', String(accountId));
   params.set('metadata[accountId]', String(accountId));
   params.set('subscription_data[metadata][accountId]', String(accountId));
+  if (trialDays > 0) params.set('subscription_data[trial_period_days]', String(trialDays));
   params.set('allow_promotion_codes', 'true');
   const customer = stripeId(customerId, 'cus_');
   if (customer) params.set('customer', customer);
@@ -306,18 +386,21 @@ async function createPortalSession({ secretKey, customerId, returnUrl, fetchImpl
   return stripePost(secretKey, '/v1/billing_portal/sessions', params, fetchImpl);
 }
 
-async function checkoutResponse({ billing, accountId, email, origin, env = process.env, fetchImpl }) {
+async function checkoutResponse({ billing, accountId, email, origin, interval, env = process.env, fetchImpl }) {
   const config = billingConfig(env);
   if (!config.enabled) return { status: 503, body: { error: 'Billing is not configured' } };
   if (!origin) return { status: 400, body: { error: 'Invalid host' } };
+  const choice = interval == null || interval === 'month' ? 'month' : interval;
+  if (choice !== 'month' && choice !== 'year') return { status: 400, body: { error: 'Choose a monthly or yearly plan' } };
+  if (choice === 'year' && !config.yearlyPriceId) return { status: 400, body: { error: 'Yearly billing is not available' } };
   const view = billingView(billing, env);
   if (view.state === 'active' || view.state === 'trial' || view.state === 'ending' || view.state === 'past_due') {
     return { status: 409, body: { error: 'Manage the current subscription instead' } };
   }
   try {
     const session = await createCheckoutSession({
-      secretKey: config.secretKey, priceId: config.priceId, accountId, customerId: billing?.customerId, email,
-      successUrl: `${origin}/manage?billing=success`, cancelUrl: `${origin}/manage?billing=cancelled`, fetchImpl,
+      secretKey: config.secretKey, priceId: choice === 'year' ? config.yearlyPriceId : config.priceId, accountId, customerId: billing?.customerId, email,
+      successUrl: `${origin}/manage?billing=success`, cancelUrl: `${origin}/manage?billing=cancelled`, trialDays: config.trialDays, fetchImpl,
     });
     return { status: 200, body: session };
   } catch {
@@ -353,28 +436,23 @@ async function fetchStripePrice({ secretKey, priceId, fetchImpl = globalThis.fet
   if (!['day', 'week', 'month', 'year'].includes(interval)) throw new Error('Stripe request failed');
   const intervalCount = price.recurring.interval_count;
   if (!Number.isInteger(intervalCount) || intervalCount < 1 || intervalCount > 36) throw new Error('Stripe request failed');
-  const trial = price.recurring.trial_period_days;
-  return {
-    amount: price.unit_amount,
-    currency: price.currency,
-    interval,
-    intervalCount,
-    trialPeriodDays: Number.isInteger(trial) && trial > 0 && trial <= 730 ? trial : null,
-  };
+  return { amount: price.unit_amount, currency: price.currency, interval, intervalCount };
 }
 
 async function priceResponse({ env = process.env, fetchImpl } = {}) {
   const config = billingConfig(env);
   if (!config.enabled) return { status: 404, body: { error: 'Billing is not configured' } };
   try {
-    return { status: 200, body: await fetchStripePrice({ secretKey: config.secretKey, priceId: config.priceId, fetchImpl }) };
+    const monthly = await fetchStripePrice({ secretKey: config.secretKey, priceId: config.priceId, fetchImpl });
+    const yearly = config.yearlyPriceId ? await fetchStripePrice({ secretKey: config.secretKey, priceId: config.yearlyPriceId, fetchImpl }) : null;
+    return { status: 200, body: { monthly, yearly, trialDays: config.trialDays } };
   } catch {
     return { status: 502, body: { error: 'Couldn\'t load the price. Check your connection and try again.' } };
   }
 }
 
 module.exports = {
-  billingConfig, billingUi, billingView, storedSubscriptionStatus, saleBlocked, verifyStripeSignature, parseSignedEvent, readRawBody,
+  billingConfig, billingSetupNotes, warnBillingConfig, billingUi, billingView, storedSubscriptionStatus, saleBlocked, yearlySavings, verifyStripeSignature, parseSignedEvent, readRawBody,
   accountIdFromEvent, customerIdFromEvent, subscriptionIdFromEvent, reduceBilling, resolveAccount, applyBillingEvent,
   fileBillingStore, requestOrigin, createCheckoutSession, createPortalSession, checkoutResponse, portalResponse, fetchStripePrice, priceResponse,
 };

@@ -1,4 +1,5 @@
 const { accountPageSize, redeemCode } = require('./platform');
+const { billingConfig } = require('./billing');
 
 function platformPostgres(pool) {
   let storage;
@@ -42,7 +43,7 @@ function platformPostgres(pool) {
          ORDER BY c.id DESC LIMIT $3 OFFSET $4`,
         [pattern, term, accountPageSize + 1, page * accountPageSize]
       );
-      return { accounts: rows.slice(0, accountPageSize), hasNext: rows.length > accountPageSize };
+      return { accounts: rows.slice(0, accountPageSize), hasNext: rows.length > accountPageSize, billingEnabled: billingConfig().enabled };
     },
     async suspend(id, suspended) {
       if (id > 2147483647) return false;

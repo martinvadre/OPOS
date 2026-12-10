@@ -15,7 +15,8 @@ const { tableState, tableMutation, productInOpenOrder, changesOrderProduct } = r
 const { manualPayments, promptpayEnabled, validManualPayments } = require('./payment-methods');
 const { validSale, recordSale, editSale } = require('./sales');
 const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('./stock');
-const { billingView, saleBlocked, parseSignedEvent, readRawBody, applyBillingEvent, fileBillingStore, requestOrigin, checkoutResponse, portalResponse, priceResponse, billingConfig } = require('./billing');
+const { billingView, saleBlocked, parseSignedEvent, readRawBody, applyBillingEvent, fileBillingStore, requestOrigin, checkoutResponse, portalResponse, priceResponse, billingConfig, warnBillingConfig } = require('./billing');
+if (require.main === module || process.env.POS_PREVIEW === '1') warnBillingConfig();
 
 const dataDir = process.env.POS_DATA_DIR || __dirname;
 const passwordFile = path.join(dataDir, 'password.hash');
@@ -83,7 +84,7 @@ const platform = {
     const search = term.toLowerCase();
     const accounts = [...shops].sort(([a], [b]) => b - a).map(([id, shop]) => publicAccount(id, credentials(id), shop))
       .filter(account => [account.name, account.username, account.email, String(account.id)].some(value => value.toLowerCase().includes(search)));
-    return { accounts: accounts.slice(page * accountPageSize, (page + 1) * accountPageSize), hasNext: accounts.length > (page + 1) * accountPageSize };
+    return { accounts: accounts.slice(page * accountPageSize, (page + 1) * accountPageSize), hasNext: accounts.length > (page + 1) * accountPageSize, billingEnabled: billingConfig().enabled };
   },
   suspend(id, value) {
     if (!shops.has(id)) return false;
@@ -402,7 +403,7 @@ async function handler(req, res) {
       return send(res, result.status, result.body);
     }
     if (!register && route === 'billing/checkout' && req.method === 'POST') {
-      const result = await checkoutResponse({ billing: shop.billing, accountId, email: credentials(accountId).email, origin: requestOrigin(req, secure) });
+      const result = await checkoutResponse({ billing: shop.billing, accountId, email: credentials(accountId).email, origin: requestOrigin(req, secure), interval: requestBody?.interval });
       return send(res, result.status, result.body);
     }
     if (!register && route === 'billing/portal' && req.method === 'POST') {

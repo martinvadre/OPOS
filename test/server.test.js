@@ -270,7 +270,9 @@ test('add-ons, promotions, hidden products, and sales persist without double cou
     assert.deepEqual(edited.data.lastPurchase, packed.data.lastPurchase);
     assert.equal((await call(`stock/${packed.data.id}`, 'PATCH', { name: 'Milk cartons', unit: 'ml', quantity: 800, expectedQuantity: 1000 })).status, 409);
     assert.equal((await call(`stock/${milk.data.id}`, 'PATCH', { name: 'Condensed milk', unit: 'g' })).status, 409);
-    assert.equal((await fetch(base + '/admin')).status, 200);
+    const adminPage = await fetch(base + '/admin', { redirect: 'manual' });
+    assert.equal(adminPage.status, 307);
+    assert.equal(adminPage.headers.get('location'), '/manage');
 
     assert.equal((await call(`stock/${packed.data.id}/restock`, 'POST', { packSize: 500, packCount: 1.5, cost: 0 })).status, 400);
     assert.equal((await call(`stock/${milk.data.id}`, 'DELETE')).status, 200);

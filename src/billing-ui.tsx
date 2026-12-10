@@ -16,37 +16,41 @@ export type ShopBilling = {
   trialEnd: number | null
   daysLeft: number | null
   locked: boolean
+  plan: PlanInterval | null
 }
 export type StripePrice = {
   amount: number
   currency: string
   interval: 'day' | 'week' | 'month' | 'year'
   intervalCount: number
-  trialPeriodDays: number | null
 }
+export type PriceCatalog = { monthly: StripePrice; yearly: StripePrice | null; trialDays: number }
+export type PlanInterval = 'month' | 'year'
 type Request = <T>(route: string, method?: string, payload?: unknown) => Promise<T>
 type OpenKind = 'checkout' | 'portal'
 
 const zeroDecimal = new Set(['bif', 'clp', 'djf', 'gnf', 'jpy', 'kmf', 'krw', 'mga', 'pyg', 'rwf', 'ugx', 'vnd', 'vuv', 'xaf', 'xof', 'xpf'])
 
-export function formatStripePrice(price: StripePrice) {
-  const major = zeroDecimal.has(price.currency) ? price.amount : price.amount / 100
-  const formatted = new Intl.NumberFormat('en-GB', {
-    style: 'currency', currency: price.currency.toUpperCase(), currencyDisplay: 'narrowSymbol',
+export function formatStripeAmount(amount: number, currency: string) {
+  const major = zeroDecimal.has(currency) ? amount : amount / 100
+  return new Intl.NumberFormat('en-GB', {
+    style: 'currency', currency: currency.toUpperCase(), currencyDisplay: 'narrowSymbol',
   }).format(major)
+}
+
+export function formatStripePrice(price: StripePrice) {
   const unit = price.intervalCount === 1 ? price.interval : `${price.intervalCount} ${price.interval}s`
-  return `${formatted} / ${unit}`
+  return `${formatStripeAmount(price.amount, price.currency)} / ${unit}`
+}
+
+export function yearlySavings(monthly: StripePrice, yearly: StripePrice) {
+  if (monthly.currency !== yearly.currency) return null
+  const saved = monthly.amount * 12 - yearly.amount
+  return saved > 0 ? saved : null
 }
 
 export function billingDate(seconds: number) {
   return new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-}
-
-function planName(interval: StripePrice['interval']) {
-  if (interval === 'year') return 'OPOS Yearly'
-  if (interval === 'week') return 'OPOS Weekly'
-  if (interval === 'day') return 'OPOS Daily'
-  return 'OPOS Monthly'
 }
 
 function dayCount(days: number) {
@@ -98,7 +102,7 @@ function BillingBadge({ state }: { state: BillingState }) {
 function useStripePrice(request: Request, enabled: boolean) {
   const requestRef = useRef(request)
   requestRef.current = request
-  const [price, setPrice] = useState<StripePrice | null>(null)
+  const [catalog, setCatalog] = useState<PriceCatalog | null>(null)
   const [failed, setFailed] = useState(false)
   const [loading, setLoading] = useState(enabled)
   const [attempt, setAttempt] = useState(0)
@@ -108,14 +112,14 @@ function useStripePrice(request: Request, enabled: boolean) {
     let current = true
     setLoading(true)
     setFailed(false)
-    requestRef.current<StripePrice>('billing/price')
-      .then(next => { if (current) setPrice(next) })
+    requestRef.current<PriceCatalog>('billing/price')
+      .then(next => { if (current) setCatalog(next) })
       .catch(() => { if (current) setFailed(true) })
       .finally(() => { if (current) setLoading(false) })
     return () => { current = false }
   }, [enabled, attempt])
 
-  return { price, failed, loading, retry: () => setAttempt(value => value + 1) }
+  return { catalog, failed, loading, retry: () => setAttempt(value => value + 1) }
 }
 
 function useStripeRedirect(request: Request) {
@@ -131,7 +135,7 @@ function useStripeRedirect(request: Request) {
     return () => window.removeEventListener('pageshow', reset)
   }, [])
 
-  async function open(kind: OpenKind) {
+  async function open(kind: OpenKind, payload?: unknown) {
     setOpening(kind)
     setError('')
     setSlow(false)
@@ -141,7 +145,7 @@ function useStripeRedirect(request: Request) {
       setError(stripeFailure[kind])
     }, 10000)
     try {
-      const result = await requestRef.current<{ url: string }>(kind === 'checkout' ? 'billing/checkout' : 'billing/portal', 'POST', {})
+      const result = await requestRef.current<{ url: string }>(kind === 'checkout' ? 'billing/checkout' : 'billing/portal', 'POST', payload ?? {})
       const url = new URL(result.url)
       if (url.protocol !== 'https:' || (url.hostname !== 'checkout.stripe.com' && url.hostname !== 'billing.stripe.com')) throw new Error('stripe')
       window.location.assign(url.toString())
@@ -185,21 +189,28 @@ export function BillingBanner({ billing, request }: { billing: ShopBilling; requ
   const storageKey = `opos-billing-banner:${kind}:${new Date().toDateString()}`
   if (dismissible && sessionStorage.getItem(storageKey)) return null
   const message = bannerMessage(kind, billing)
-  return <div role={kind === 'past_due' ? 'alert' : 'status'} className={`relative flex w-full flex-col gap-2 border-b px-inset py-3 text-sm font-medium md:flex-row md:items-center ${kind === 'past_due' ? 'border-destructive/40 bg-background text-destructive' : 'border-border bg-sidebar-accent text-primary-ink'}`}>
+  return <div role={kind === 'past_due' ? 'alert' : 'status'} className={`relative flex w-full flex-col gap-2 border-b px-inset py-3 text-sm font-medium md:flex-row md:flex-wrap md:items-center ${kind === 'past_due' ? 'border-destructive/40 bg-background text-destructive' : 'border-border bg-sidebar-accent text-primary-ink'}`}>
     <CircleAlert className="size-[13.5pt] shrink-0" />
     <p className={`min-w-0 flex-1 ${dismissible ? 'pe-11 md:pe-2' : 'md:pe-2'}`}>{message}</p>
     {kind === 'expired' ? <ActionButton onClick={() => { window.dispatchEvent(new CustomEvent('opos-billing-plans')) }} disabled={!!redirect.opening}>Subscribe again</ActionButton>
       : <ActionButton variant={kind === 'trial' ? 'outline' : 'default'} busy={redirect.opening === 'portal'} disabled={!!redirect.opening} onClick={() => void redirect.open('portal')}>{redirect.opening === 'portal' ? 'Opening billing…' : kind === 'past_due' ? 'Update payment' : kind === 'ending' ? 'Resume plan' : 'Manage billing'}</ActionButton>}
     {dismissible && <Button type="button" variant="ghost" size="icon" className="absolute top-1 right-1 size-11 md:static" aria-label="Dismiss" onClick={() => { sessionStorage.setItem(storageKey, '1'); setHidden(true) }}><X /></Button>}
-    {redirect.error && <p role="alert" className="text-sm text-destructive md:basis-full">{redirect.error}</p>}
+    {redirect.error && <p role="alert" className="w-full basis-full text-sm text-destructive">{redirect.error}</p>}
   </div>
 }
 
+function catalogPrice(catalog: PriceCatalog | null, plan: PlanInterval | null) {
+  if (!catalog || !plan) return null
+  return plan === 'year' ? catalog.yearly : catalog.monthly
+}
+
 export function BillingCard({ billing, request, onPlans }: { billing: ShopBilling; request: Request; onPlans: () => void }) {
-  const { price, failed, loading, retry } = useStripePrice(request, billing.state === 'trial' || billing.state === 'ending' || billing.state === 'active' || billing.state === 'past_due')
+  const showPrice = billing.state === 'trial' || billing.state === 'ending' || billing.state === 'active' || billing.state === 'past_due'
+  const { catalog, failed, loading, retry } = useStripePrice(request, showPrice)
   const redirect = useStripeRedirect(request)
   const end = billing.currentPeriodEnd ? billingDate(billing.currentPeriodEnd) : ''
   const trialEnd = billing.trialEnd || billing.currentPeriodEnd
+  const price = catalogPrice(catalog, billing.plan)
   const priced = price ? formatStripePrice(price) : ''
   const days = billing.daysLeft
   return <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
@@ -214,14 +225,14 @@ export function BillingCard({ billing, request, onPlans }: { billing: ShopBillin
         {days != null && <p className="font-semibold">{days <= 0 ? 'Ends today' : `${days} day${days === 1 ? '' : 's'} left`}</p>}
         {trialEnd && price && <p className="text-sm text-muted-foreground">{`Your free trial ends on ${billingDate(trialEnd)}. After that it's ${priced}.`}</p>}
       </>}
-      {(billing.state === 'active' || billing.state === 'ending' || billing.state === 'past_due') && price && <p className="font-semibold">{`${planName(price.interval)} · ${priced}`}</p>}
+      {(billing.state === 'active' || billing.state === 'ending' || billing.state === 'past_due') && price && <p className="font-semibold">{`OPOS · ${priced}`}</p>}
       {billing.state === 'active' && end && <p className="text-sm text-muted-foreground">{`Renews on ${end}`}</p>}
       {billing.state === 'ending' && end && <p className="text-sm text-muted-foreground">{`Your plan ends on ${end}. You can keep using OPOS until then.`}</p>}
       {billing.state === 'past_due' && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><CircleAlert className="mt-0.5 size-4 shrink-0" />We couldn't collect your last payment. Update your payment method to keep your plan active.</p>}
       {billing.state === 'expired' && end && <p className="text-sm text-muted-foreground">{`Your plan ended on ${end}.`}</p>}
       {billing.state === 'expired' && !end && <p className="text-sm text-muted-foreground">Your plan has expired. Subscribe to continue with OPOS.</p>}
       {failed && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><CircleAlert className="mt-0.5 size-4 shrink-0" /><span>Couldn't load the price. Check your connection and try again.</span> <Button type="button" variant="link" className="h-11 px-0" onClick={retry}>Retry</Button></p>}
-      {loading && (billing.state === 'active' || billing.state === 'trial' || billing.state === 'ending' || billing.state === 'past_due') && <div role="status" aria-label="Loading price…" className="h-10 w-40 animate-pulse rounded-md bg-muted" />}
+      {loading && showPrice && <div role="status" aria-label="Loading price…" className="h-10 w-40 animate-pulse rounded-md bg-muted" />}
       <div className="flex flex-col gap-2 md:flex-row">
         {billing.state === 'none' && <ActionButton onClick={onPlans}>View plans</ActionButton>}
         {billing.state === 'incomplete' && <ActionButton onClick={onPlans}>Subscribe</ActionButton>}
@@ -236,8 +247,13 @@ export function BillingCard({ billing, request, onPlans }: { billing: ShopBillin
 }
 
 export function PlanPicker({ request, onBack }: { request: Request; onBack: () => void }) {
-  const { price, failed, loading, retry } = useStripePrice(request, true)
+  const { catalog, failed, loading, retry } = useStripePrice(request, true)
+  const [interval, setInterval] = useState<PlanInterval>('month')
   const redirect = useStripeRedirect(request)
+  const yearly = catalog?.yearly ?? null
+  const price = interval === 'year' && yearly ? yearly : catalog?.monthly ?? null
+  const saved = catalog?.monthly && yearly && interval === 'year' ? yearlySavings(catalog.monthly, yearly) : null
+  const savings = saved != null && price ? `Save ${formatStripeAmount(saved, price.currency)} a year` : ''
   return <div className="mx-auto w-full max-w-[420pt] space-y-3">
     <Button type="button" variant="link" className="h-11 px-0" onClick={onBack}><ArrowLeft /> Back to Settings</Button>
     <div className="space-y-2">
@@ -247,15 +263,19 @@ export function PlanPicker({ request, onBack }: { request: Request; onBack: () =
     <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
       <CardContent className="space-y-3 px-0">
         <div className="flex items-center justify-between gap-3">
-          <p className="font-semibold">{price ? planName(price.interval) : 'OPOS Monthly'}</p>
-          {!!price?.trialPeriodDays && <Badge className="rounded-full bg-sidebar-accent text-primary-ink">Free trial</Badge>}
+          <p className="font-semibold">{interval === 'year' ? 'OPOS Yearly' : 'OPOS Monthly'}</p>
+          {!!catalog?.trialDays && <Badge className="rounded-full bg-sidebar-accent text-primary-ink">Free trial</Badge>}
         </div>
         <PriceLine price={price} loading={loading} />
-        {/* TODO(Martin): the annual/monthly toggle stays hidden until a second Stripe price exists. */}
+        {yearly && <div role="group" aria-label="Plan length" className="grid h-11 grid-cols-2 gap-2">
+          <button type="button" aria-pressed={interval === 'month'} className={`h-11 rounded-md text-sm font-medium ${interval === 'month' ? 'bg-primary text-primary-foreground' : 'border border-border bg-background text-foreground'}`} onClick={() => setInterval('month')}>Monthly</button>
+          <button type="button" aria-pressed={interval === 'year'} className={`h-11 rounded-md text-sm font-medium ${interval === 'year' ? 'bg-primary text-primary-foreground' : 'border border-border bg-background text-foreground'}`} onClick={() => setInterval('year')}>Yearly</button>
+        </div>}
+        {savings && <p className="text-sm text-muted-foreground">{savings}</p>}
         {/* TODO(Martin): "What's included" copy is not approved, so the list is omitted. */}
         {failed && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><CircleAlert className="mt-0.5 size-4 shrink-0" /><span>Couldn't load the price. Check your connection and try again.</span></p>}
         {failed && <Button type="button" variant="outline" className="h-11" onClick={retry}>Retry</Button>}
-        <Button type="button" className="h-11 w-full" disabled={loading || failed || !!redirect.opening} aria-busy={redirect.opening === 'checkout' || undefined} onClick={() => void redirect.open('checkout')}>{redirect.opening === 'checkout' && <Loader2 className="animate-spin" aria-hidden="true" />}{redirect.opening === 'checkout' ? 'Opening secure checkout…' : redirect.error ? 'Try again' : 'Subscribe'}</Button>
+        <Button type="button" className="h-11 w-full" disabled={loading || failed || !price || !!redirect.opening} aria-busy={redirect.opening === 'checkout' || undefined} onClick={() => void redirect.open('checkout', { interval })}>{redirect.opening === 'checkout' && <Loader2 className="animate-spin" aria-hidden="true" />}{redirect.opening === 'checkout' ? 'Opening secure checkout…' : redirect.error ? 'Try again' : 'Subscribe'}</Button>
         <p className="text-center text-xs text-muted-foreground">You'll be taken to Stripe's secure checkout. OPOS never sees your card details.</p>
         <RedirectNote opening={redirect.opening} slow={redirect.slow} error={redirect.error} />
       </CardContent>
