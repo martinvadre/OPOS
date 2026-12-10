@@ -1084,10 +1084,10 @@ export function App() {
         </SidebarFooter>
       </Sidebar>
       <SidebarInset className={`min-h-dvh min-w-0 bg-[#f6f8fc] pt-16 ${tab === 'pos' ? 'pb-[calc(152px+env(safe-area-inset-bottom))]' : 'pb-[calc(64px+env(safe-area-inset-bottom))]'} md:py-0`}>
+        {billing?.enabled && !registerMode && <BillingBanner billing={billing} request={api} />}
         <div className="mx-auto w-full max-w-[1080pt] p-inset">
           {notification}
           {(registerMode || branchId !== 'main') && <p className="mb-2 text-sm text-muted-foreground" translate="no">{branchName}{registerName && ` · ${registerName}`}</p>}
-          {billing?.enabled && !registerMode && <BillingBanner billing={billing} request={api} />}
           <div className={tab === 'pos' ? 'grid items-start gap-inset lg:grid-cols-[minmax(0,1fr)_255pt] xl:grid-cols-[minmax(0,1fr)_270pt]' : 'block'}>
             <section className="min-w-0">
               {billingLocked ? <BillingLock request={api} onSignOut={logout} /> : <>

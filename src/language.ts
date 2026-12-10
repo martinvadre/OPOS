@@ -238,6 +238,8 @@ export const thai: Record<string, string> = {
   "We couldn't collect your last payment. Update your payment method to keep your plan active.": 'เก็บเงินงวดล่าสุดไม่สำเร็จ กรุณาอัปเดตวิธีชำระเงินเพื่อให้แพ็กเกจยังใช้งานต่อได้ครับ',
   'Payment failed. Update your payment method to keep your plan active.': 'ชำระเงินไม่สำเร็จ กรุณาอัปเดตวิธีชำระเงินเพื่อให้แพ็กเกจยังใช้งานต่อได้ครับ',
   'Your plan has expired. Subscribe to continue with OPOS.': 'แพ็กเกจหมดอายุแล้ว สมัครใช้งานเพื่อใช้ OPOS ต่อครับ',
+  'Your free trial ends soon.': 'ช่วงทดลองใช้ฟรีจะสิ้นสุดเร็ว ๆ นี้',
+  'Your plan ends soon. Resume it to keep your plan.': 'แพ็กเกจจะสิ้นสุดเร็ว ๆ นี้ ใช้แพ็กเกจต่อเพื่อไม่ให้หยุดชะงักครับ',
   'Dismiss': 'ปิด',
   'Your plan has expired': 'แพ็กเกจของคุณหมดอายุแล้ว',
   'Some parts of OPOS are paused until you subscribe again.': 'บางส่วนของ OPOS จะหยุดใช้งานชั่วคราวจนกว่าจะสมัครใช้งานอีกครั้งครับ',
@@ -303,7 +305,7 @@ function billingPhrase(text: string) {
   const daysLeft = /^(\d+) days? left$/.exec(text)
   if (daysLeft) return `เหลืออีก ${daysLeft[1]} วัน`
   const trialBody = /^Your free trial ends on (.+)\. After that it's (.+)\.$/.exec(text)
-  if (trialBody) return `ช่วงทดลองใช้ฟรีสิ้นสุดวันที่ ${billingThaiDate(trialBody[1])} หลังจากนั้น ${billingThaiPrice(trialBody[2])} ครับ`
+  if (trialBody) return `ช่วงทดลองใช้ฟรีสิ้นสุดวันที่ ${billingThaiDate(trialBody[1])} หลังจากนั้นเดือนละ ${trialBody[2].replace(/ \/ (?:\d+ )?(?:month|year|week|day)s?$/, '')} ครับ`
   const renews = /^Renews on (.+)$/.exec(text)
   if (renews) return `ต่ออายุวันที่ ${billingThaiDate(renews[1])}`
   const ending = /^Your plan ends on (.+)\. You can keep using OPOS until then\.$/.exec(text)
@@ -318,6 +320,11 @@ function billingPhrase(text: string) {
   if (bannerTrial) return `ช่วงทดลองใช้ฟรีจะสิ้นสุดใน ${billingDayWords(bannerTrial[1])} (${billingThaiDate(bannerTrial[2])})`
   const bannerTrialToday = /^Your free trial ends today \((.+)\)\.$/.exec(text)
   if (bannerTrialToday) return `ช่วงทดลองใช้ฟรีจะสิ้นสุดวันนี้ (${billingThaiDate(bannerTrialToday[1])})`
+  const planLine = /^(OPOS Monthly|OPOS Yearly|OPOS Weekly|OPOS Daily) · (.+)$/.exec(text)
+  if (planLine) {
+    const names: Record<string, string> = { 'OPOS Monthly': 'OPOS รายเดือน', 'OPOS Yearly': 'OPOS รายปี', 'OPOS Weekly': 'OPOS รายสัปดาห์', 'OPOS Daily': 'OPOS รายวัน' }
+    return `${names[planLine[1]]} · ${billingThaiPrice(planLine[2])}`
+  }
   const price = /^(.+ )?\/ (\d+ )?(month|year|week|day)s?$/.exec(text)
   if (price) return billingThaiPrice(text)
   return null

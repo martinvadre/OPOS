@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CircleAlert, CircleCheck, CircleX, Loader2, Lock, X } from 'lucide-react'
+import { ArrowLeft, CircleAlert, CircleCheck, CircleX, Loader2, Lock, X } from 'lucide-react'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
@@ -63,12 +63,18 @@ export function billingBannerKind(billing: ShopBilling | null | undefined) {
   return null
 }
 
+const stripeFailure = {
+  checkout: "Couldn't open checkout. Check your connection and try again.",
+  portal: "Couldn't open billing. Try again in a moment.",
+} as const
+
 function bannerMessage(kind: NonNullable<ReturnType<typeof billingBannerKind>>, billing: ShopBilling) {
   const end = billing.state === 'trial' ? billing.trialEnd || billing.currentPeriodEnd : billing.currentPeriodEnd
   const date = end ? billingDate(end) : ''
-  const when = dayCount(billing.daysLeft ?? 0)
+  const when = billing.daysLeft == null ? '' : dayCount(billing.daysLeft)
   if (kind === 'past_due') return 'Payment failed. Update your payment method to keep your plan active.'
   if (kind === 'expired') return 'Your plan has expired. Subscribe to continue with OPOS.'
+  if (!date || !when) return kind === 'trial' ? 'Your free trial ends soon.' : 'Your plan ends soon. Resume it to keep your plan.'
   if (kind === 'trial') return when === 'today' ? `Your free trial ends today (${date}).` : `Your free trial ends in ${when} (${date}).`
   return when === 'today'
     ? `Your plan ends today (${date}). Resume it to keep your plan.`
@@ -132,19 +138,17 @@ function useStripeRedirect(request: Request) {
     const slowTimer = window.setTimeout(() => setSlow(true), 1000)
     const failTimer = window.setTimeout(() => {
       setOpening(null)
-      setError(kind === 'checkout' ? "Couldn't open checkout. Check your connection and try again." : "Couldn't open billing. Try again in a moment.")
+      setError(stripeFailure[kind])
     }, 10000)
     try {
       const result = await requestRef.current<{ url: string }>(kind === 'checkout' ? 'billing/checkout' : 'billing/portal', 'POST', {})
       const url = new URL(result.url)
-      if (url.protocol !== 'https:' || (url.hostname !== 'checkout.stripe.com' && url.hostname !== 'billing.stripe.com')) {
-        throw new Error(kind === 'checkout' ? "Couldn't open checkout. Check your connection and try again." : "Couldn't open billing. Try again in a moment.")
-      }
+      if (url.protocol !== 'https:' || (url.hostname !== 'checkout.stripe.com' && url.hostname !== 'billing.stripe.com')) throw new Error('stripe')
       window.location.assign(url.toString())
-    } catch (cause) {
+    } catch {
       window.clearTimeout(failTimer)
       setOpening(null)
-      setError(cause instanceof Error && cause.message ? cause.message : kind === 'checkout' ? "Couldn't open checkout. Check your connection and try again." : "Couldn't open billing. Try again in a moment.")
+      setError(stripeFailure[kind])
     } finally {
       window.clearTimeout(slowTimer)
     }
@@ -169,7 +173,7 @@ function PriceLine({ price, loading }: { price: StripePrice | null; loading: boo
 function ActionButton({ children, variant = 'default', disabled, busy, onClick, className = '' }: {
   children: ReactNode; variant?: 'default' | 'outline' | 'link'; disabled?: boolean; busy?: boolean; onClick: () => void; className?: string
 }) {
-  return <Button type="button" variant={variant} className={`h-11 ${variant === 'link' ? '' : 'w-full md:w-auto'} ${className}`} disabled={disabled} aria-busy={busy || undefined} onClick={onClick}>{children}</Button>
+  return <Button type="button" variant={variant} className={`h-11 ${variant === 'link' ? '' : 'w-full md:w-auto'} ${className}`} disabled={disabled} aria-busy={busy || undefined} onClick={onClick}>{busy && <Loader2 className="animate-spin" aria-hidden="true" />}{children}</Button>
 }
 
 export function BillingBanner({ billing, request }: { billing: ShopBilling; request: Request }) {
@@ -181,7 +185,7 @@ export function BillingBanner({ billing, request }: { billing: ShopBilling; requ
   const storageKey = `opos-billing-banner:${kind}:${new Date().toDateString()}`
   if (dismissible && sessionStorage.getItem(storageKey)) return null
   const message = bannerMessage(kind, billing)
-  return <div role={kind === 'past_due' ? 'alert' : 'status'} className={`relative mb-inset flex flex-col gap-2 rounded-card border px-inset py-3 text-sm font-medium md:flex-row md:items-center ${kind === 'past_due' ? 'border-destructive/40 bg-background text-destructive' : 'border-border bg-sidebar-accent text-primary-ink'}`}>
+  return <div role={kind === 'past_due' ? 'alert' : 'status'} className={`relative flex w-full flex-col gap-2 border-b px-inset py-3 text-sm font-medium md:flex-row md:items-center ${kind === 'past_due' ? 'border-destructive/40 bg-background text-destructive' : 'border-border bg-sidebar-accent text-primary-ink'}`}>
     <CircleAlert className="size-[13.5pt] shrink-0" />
     <p className={`min-w-0 flex-1 ${dismissible ? 'pe-11 md:pe-2' : 'md:pe-2'}`}>{message}</p>
     {kind === 'expired' ? <ActionButton onClick={() => { window.dispatchEvent(new CustomEvent('opos-billing-plans')) }} disabled={!!redirect.opening}>Subscribe again</ActionButton>
@@ -197,7 +201,7 @@ export function BillingCard({ billing, request, onPlans }: { billing: ShopBillin
   const end = billing.currentPeriodEnd ? billingDate(billing.currentPeriodEnd) : ''
   const trialEnd = billing.trialEnd || billing.currentPeriodEnd
   const priced = price ? formatStripePrice(price) : ''
-  const days = billing.daysLeft ?? 0
+  const days = billing.daysLeft
   return <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
     <CardHeader className="flex flex-row items-center justify-between gap-3 px-0">
       <CardTitle>Billing</CardTitle>
@@ -207,14 +211,14 @@ export function BillingCard({ billing, request, onPlans }: { billing: ShopBillin
       {billing.state === 'none' && <p className="text-sm text-muted-foreground">Your shop doesn't have an active plan.</p>}
       {billing.state === 'incomplete' && <p className="text-sm text-muted-foreground">Your last checkout wasn't completed. You haven't been charged.</p>}
       {billing.state === 'trial' && <>
-        <p className="font-semibold">{days == null ? '' : days <= 0 ? 'Ends today' : `${days} day${days === 1 ? '' : 's'} left`}</p>
-        {trialEnd && price && <p className="text-sm text-muted-foreground">Your free trial ends on {billingDate(trialEnd)}. After that it's {priced}.</p>}
+        {days != null && <p className="font-semibold">{days <= 0 ? 'Ends today' : `${days} day${days === 1 ? '' : 's'} left`}</p>}
+        {trialEnd && price && <p className="text-sm text-muted-foreground">{`Your free trial ends on ${billingDate(trialEnd)}. After that it's ${priced}.`}</p>}
       </>}
-      {(billing.state === 'active' || billing.state === 'ending' || billing.state === 'past_due') && price && <p className="font-semibold">{planName(price.interval)} · {priced}</p>}
-      {billing.state === 'active' && end && <p className="text-sm text-muted-foreground">Renews on {end}</p>}
-      {billing.state === 'ending' && end && <p className="text-sm text-muted-foreground">Your plan ends on {end}. You can keep using OPOS until then.</p>}
+      {(billing.state === 'active' || billing.state === 'ending' || billing.state === 'past_due') && price && <p className="font-semibold">{`${planName(price.interval)} · ${priced}`}</p>}
+      {billing.state === 'active' && end && <p className="text-sm text-muted-foreground">{`Renews on ${end}`}</p>}
+      {billing.state === 'ending' && end && <p className="text-sm text-muted-foreground">{`Your plan ends on ${end}. You can keep using OPOS until then.`}</p>}
       {billing.state === 'past_due' && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><CircleAlert className="mt-0.5 size-4 shrink-0" />We couldn't collect your last payment. Update your payment method to keep your plan active.</p>}
-      {billing.state === 'expired' && end && <p className="text-sm text-muted-foreground">Your plan ended on {end}.</p>}
+      {billing.state === 'expired' && end && <p className="text-sm text-muted-foreground">{`Your plan ended on ${end}.`}</p>}
       {billing.state === 'expired' && !end && <p className="text-sm text-muted-foreground">Your plan has expired. Subscribe to continue with OPOS.</p>}
       {failed && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><CircleAlert className="mt-0.5 size-4 shrink-0" /><span>Couldn't load the price. Check your connection and try again.</span> <Button type="button" variant="link" className="h-11 px-0" onClick={retry}>Retry</Button></p>}
       {loading && (billing.state === 'active' || billing.state === 'trial' || billing.state === 'ending' || billing.state === 'past_due') && <div role="status" aria-label="Loading price…" className="h-10 w-40 animate-pulse rounded-md bg-muted" />}
@@ -235,7 +239,7 @@ export function PlanPicker({ request, onBack }: { request: Request; onBack: () =
   const { price, failed, loading, retry } = useStripePrice(request, true)
   const redirect = useStripeRedirect(request)
   return <div className="mx-auto w-full max-w-[420pt] space-y-3">
-    <Button type="button" variant="link" className="h-11 px-0" onClick={onBack}>Back to Settings</Button>
+    <Button type="button" variant="link" className="h-11 px-0" onClick={onBack}><ArrowLeft /> Back to Settings</Button>
     <div className="space-y-2">
       <h1 className="text-[21pt] font-bold leading-tight tracking-tight">Choose your plan</h1>
       <p className="text-sm text-muted-foreground">One plan for your whole shop. Manage or cancel it any time from Settings → Billing.</p>
@@ -251,7 +255,7 @@ export function PlanPicker({ request, onBack }: { request: Request; onBack: () =
         {/* TODO(Martin): "What's included" copy is not approved, so the list is omitted. */}
         {failed && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><CircleAlert className="mt-0.5 size-4 shrink-0" /><span>Couldn't load the price. Check your connection and try again.</span></p>}
         {failed && <Button type="button" variant="outline" className="h-11" onClick={retry}>Retry</Button>}
-        <Button type="button" className="h-11 w-full" disabled={loading || failed || !!redirect.opening} aria-busy={redirect.opening === 'checkout' || undefined} onClick={() => void redirect.open('checkout')}>{redirect.opening === 'checkout' ? 'Opening secure checkout…' : redirect.error ? 'Try again' : 'Subscribe'}</Button>
+        <Button type="button" className="h-11 w-full" disabled={loading || failed || !!redirect.opening} aria-busy={redirect.opening === 'checkout' || undefined} onClick={() => void redirect.open('checkout')}>{redirect.opening === 'checkout' && <Loader2 className="animate-spin" aria-hidden="true" />}{redirect.opening === 'checkout' ? 'Opening secure checkout…' : redirect.error ? 'Try again' : 'Subscribe'}</Button>
         <p className="text-center text-xs text-muted-foreground">You'll be taken to Stripe's secure checkout. OPOS never sees your card details.</p>
         <RedirectNote opening={redirect.opening} slow={redirect.slow} error={redirect.error} />
       </CardContent>
@@ -294,7 +298,7 @@ export function BillingLock({ request, onSignOut }: { request: Request; onSignOu
       </div>
       <div className="flex flex-col gap-2">
         <Button type="button" className="h-11 w-full" disabled={!!redirect.opening} aria-busy={redirect.opening === 'checkout' || undefined} onClick={() => window.dispatchEvent(new CustomEvent('opos-billing-plans'))}>{redirect.opening === 'checkout' ? 'Opening secure checkout…' : 'Subscribe again'}</Button>
-        <Button type="button" variant="outline" className="h-11 w-full" disabled={!!redirect.opening} aria-busy={redirect.opening === 'portal' || undefined} onClick={() => void redirect.open('portal')}>{redirect.opening === 'portal' ? 'Opening billing…' : 'Manage billing'}</Button>
+        <Button type="button" variant="outline" className="h-11 w-full" disabled={!!redirect.opening} aria-busy={redirect.opening === 'portal' || undefined} onClick={() => void redirect.open('portal')}>{redirect.opening === 'portal' && <Loader2 className="animate-spin" aria-hidden="true" />}{redirect.opening === 'portal' ? 'Opening billing…' : 'Manage billing'}</Button>
         <Button type="button" variant="link" className="h-11 w-full" onClick={onSignOut}>Sign out</Button>
       </div>
       <RedirectNote opening={redirect.opening} slow={redirect.slow} error={redirect.error} />
