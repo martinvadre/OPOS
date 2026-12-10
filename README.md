@@ -30,4 +30,16 @@ OPOS releases start at `1.0.0`. Increment the middle number for a larger feature
 
 Open `/owner` to manage shop access, issue OPOS discount codes, and review shop activity. The console has its own sign-in. Set `OPOS_OWNER_KEY` to a random 64-character lowercase hex key in the production environment before enabling access. Generate one with `openssl rand -hex 32` and save it privately. Rotating the key expires existing console sessions. On the loopback preview, the owner access key is `1234`.
 
-Shops redeem codes in **Settings → OPOS offers**. OPOS records the redeemed offer once per shop per code. Codes cover OPOS offers and are independent of checkout promotions. There is currently no OPOS subscription billing. Shop activity records a count and last recorded time for supported actions.
+Shops redeem codes in **Settings → OPOS offers**. OPOS records the redeemed offer once per shop per code. Codes cover OPOS offers and are independent of checkout promotions. Shop activity records a count and last recorded time for supported actions.
+
+## Subscription billing
+
+OPOS can charge each shop a recurring subscription through Stripe Checkout. Stripe is optional. When `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and `STRIPE_PRICE_ID` are all unset or invalid, billing stays off and shops use OPOS exactly as before.
+
+The price is the Stripe Price id in `STRIPE_PRICE_ID`. OPOS does not store an amount. Shops open **Settings → Billing**, which stays hidden until billing is configured. Checkout and the Customer Portal are hosted by Stripe. A signed webhook at `/api/billing/webhook` stores the Stripe subscription status. The shop UI maps `trialing`, `active`, `past_due`, `unpaid`, `canceled`, and `incomplete`. A trial allows access. `past_due` shows a banner and still allows sales. `unpaid` and `canceled` show a banner too. There is no extra grace period.
+
+Set `OPOS_BILLING_ENFORCE=1` to show the restricted screen and refuse new sales for `unpaid` and `canceled` subscriptions. Any other value leaves sales open. Shops that have never subscribed are not locked.
+
+Stripe pay-as-you-go Billing has no monthly fee. Stripe charges its payment processing fee plus 0.7% of subscription volume on each paid invoice. Card rates depend on the country and are listed at [stripe.com/pricing](https://stripe.com/pricing). Do not enable Stripe's monthly Billing contract or a custom portal domain. OPOS discount codes are not Stripe coupons. Shop owners can enter a Stripe promotion code on Checkout when one exists in the Stripe Dashboard.
+
+Use Stripe test mode until real charges are intended. Live keys (`sk_live_...`) charge real cards. See `.env.example` for the variable names.

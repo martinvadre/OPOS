@@ -202,6 +202,65 @@ export const thai: Record<string, string> = {
   'CSV · up to 500 items · 1 MB maximum': 'CSV · สูงสุด 500 รายการ · ไม่เกิน 1 MB',
   'Prices are in baht. Blank prices become ฿0. Existing item names are skipped.': 'ราคาเป็นบาท ช่องราคาที่ว่างจะเป็น ฿0 และข้ามชื่อสินค้าที่มีอยู่แล้ว',
   'Columns: Product, Category, Price, Add-ons. Product names are required; Price can be blank. Add-ons: Cream cheese:10|Pearls:5.': 'คอลัมน์: สินค้า หมวดหมู่ ราคา ของเพิ่ม ต้องใส่ชื่อสินค้า ส่วนราคาเว้นว่างได้ ตัวอย่างของเพิ่ม: Cream cheese:10|Pearls:5',
+  'Billing': 'การชำระเงิน',
+  'OPOS Monthly': 'OPOS รายเดือน',
+  'OPOS Yearly': 'OPOS รายปี',
+  'OPOS Weekly': 'OPOS รายสัปดาห์',
+  'OPOS Daily': 'OPOS รายวัน',
+  'Choose your plan': 'เลือกแพ็กเกจของคุณ',
+  'One plan for your whole shop. Manage or cancel it any time from Settings → Billing.': 'แพ็กเกจเดียวสำหรับทั้งร้าน จัดการหรือยกเลิกได้ทุกเมื่อที่ ตั้งค่า → การชำระเงิน ครับ',
+  'Subscribe': 'สมัครใช้งาน',
+  "You'll be taken to Stripe's secure checkout. OPOS never sees your card details.": 'ระบบจะพาไปหน้าชำระเงินที่ปลอดภัยของ Stripe OPOS ไม่เห็นข้อมูลบัตรของคุณครับ',
+  'Not now': 'ไว้ทีหลัง',
+  'Back to Settings': 'กลับไปตั้งค่า',
+  "You're subscribed": 'สมัครใช้งานเรียบร้อยแล้ว',
+  'Thanks! Your plan is active. It can take a few seconds to show up in Settings.': 'ขอบคุณครับ แพ็กเกจของคุณเปิดใช้งานแล้ว อาจใช้เวลาสักครู่กว่าจะแสดงในหน้าตั้งค่า',
+  'Confirming your payment…': 'กำลังยืนยันการชำระเงิน…',
+  'This usually takes a few seconds. You can keep this page open.': 'ปกติใช้เวลาไม่กี่วินาที เปิดหน้านี้ค้างไว้ได้เลยครับ',
+  'Back to OPOS': 'กลับไปที่ OPOS',
+  'View billing': 'ดูการชำระเงิน',
+  'Checkout cancelled': 'ยกเลิกการชำระเงินแล้ว',
+  "You haven't been charged. You can subscribe whenever you're ready.": 'ยังไม่มีการตัดเงินครับ พร้อมเมื่อไหร่ค่อยสมัครได้เลย',
+  'Try again': 'ลองอีกครั้ง',
+  'Manage billing': 'จัดการการชำระเงิน',
+  'Update payment': 'อัปเดตการชำระเงิน',
+  'View plans': 'ดูแพ็กเกจ',
+  'Resume plan': 'ใช้แพ็กเกจต่อ',
+  'Subscribe again': 'สมัครใช้งานอีกครั้ง',
+  'No plan': 'ยังไม่มีแพ็กเกจ',
+  'Free trial': 'ทดลองใช้ฟรี',
+  'Active': 'ใช้งานอยู่',
+  'Payment failed': 'ชำระเงินไม่สำเร็จ',
+  'Canceled': 'ยกเลิกแล้ว',
+  'Expired': 'หมดอายุ',
+  "Your shop doesn't have an active plan.": 'ร้านของคุณยังไม่มีแพ็กเกจที่ใช้งานอยู่',
+  "Your last checkout wasn't completed. You haven't been charged.": 'การชำระเงินครั้งล่าสุดยังไม่เสร็จสมบูรณ์ ยังไม่มีการตัดเงินครับ',
+  "We couldn't collect your last payment. Update your payment method to keep your plan active.": 'เก็บเงินงวดล่าสุดไม่สำเร็จ กรุณาอัปเดตวิธีชำระเงินเพื่อให้แพ็กเกจยังใช้งานต่อได้ครับ',
+  'Payment failed. Update your payment method to keep your plan active.': 'ชำระเงินไม่สำเร็จ กรุณาอัปเดตวิธีชำระเงินเพื่อให้แพ็กเกจยังใช้งานต่อได้ครับ',
+  'Your plan has expired. Subscribe to continue with OPOS.': 'แพ็กเกจหมดอายุแล้ว สมัครใช้งานเพื่อใช้ OPOS ต่อครับ',
+  'Dismiss': 'ปิด',
+  'Your plan has expired': 'แพ็กเกจของคุณหมดอายุแล้ว',
+  'Some parts of OPOS are paused until you subscribe again.': 'บางส่วนของ OPOS จะหยุดใช้งานชั่วคราวจนกว่าจะสมัครใช้งานอีกครั้งครับ',
+  'Still works': 'ยังใช้ได้',
+  'Paused': 'หยุดชั่วคราว',
+  'TBD by Martin': 'รอ Martin ตัดสินใจ',
+  'Loading price…': 'กำลังโหลดราคา…',
+  "Couldn't load the price. Check your connection and try again.": 'โหลดราคาไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้งครับ',
+  'Retry': 'ลองใหม่',
+  'Opening secure checkout…': 'กำลังเปิดหน้าชำระเงินที่ปลอดภัย…',
+  'Opening billing…': 'กำลังเปิดหน้าจัดการการชำระเงิน…',
+  "Couldn't open checkout. Check your connection and try again.": 'เปิดหน้าชำระเงินไม่สำเร็จ ตรวจสอบอินเทอร์เน็ตแล้วลองอีกครั้งครับ',
+  "Couldn't open billing. Try again in a moment.": 'เปิดหน้าจัดการการชำระเงินไม่สำเร็จ ลองอีกครั้งในอีกสักครู่ครับ',
+  'Taking you to Stripe…': 'กำลังพาไปที่ Stripe…',
+  "Please don't close this page.": 'กรุณาอย่าปิดหน้านี้นะครับ',
+  'Manage the current subscription instead': 'จัดการการสมัครปัจจุบันแทน',
+  'Subscribe before managing billing': 'สมัครใช้งานก่อนจัดการการชำระเงิน',
+  'Billing is managed by the shop owner': 'เจ้าของร้านเป็นผู้จัดการการเรียกเก็บเงิน',
+  'Billing is not configured': 'ยังไม่ได้ตั้งค่าการเรียกเก็บเงิน',
+  '/ month': '/ เดือน',
+  '/ year': '/ ปี',
+  '/ week': '/ สัปดาห์',
+  '/ day': '/ วัน',
 }
 
 const originalText = new WeakMap<Text, string>()
@@ -211,12 +270,57 @@ const attributes = ['aria-label', 'placeholder', 'title', 'alt'] as const
 export function translate(value: string) {
   const match = /^(\s*)(.*?)(\s*)$/s.exec(value)
   if (!match) return value
-  const translated = thai[match[2]]
+  const translated = thai[match[2]] ?? billingPhrase(match[2])
     ?? match[2].replace(/^(\d+) guests?$/, '$1 คน')
       .replace(/^(\d+) seats$/, '$1 ที่นั่ง')
       .replace(/^(\d+) new items? · (\d+) skipped$/, 'ใหม่ $1 รายการ · ข้าม $2 รายการ')
       .replace(/^Add (\d+) items?$/, 'เพิ่ม $1 รายการ')
   return match[1] + translated + match[3]
+}
+
+const billingMonths = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+function billingThaiDate(value: string) {
+  const match = /^(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{4})$/.exec(value)
+  if (!match) return value
+  const date = new Date(Number(match[3]), billingMonths.indexOf(match[2]), Number(match[1]))
+  return date.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+function billingThaiPrice(value: string) {
+  return value.replace(/ \/ month\b/g, ' / เดือน').replace(/ \/ year\b/g, ' / ปี').replace(/ \/ week\b/g, ' / สัปดาห์').replace(/ \/ day\b/g, ' / วัน').replace(/ months\b/g, ' เดือน').replace(/ years\b/g, ' ปี').replace(/ weeks\b/g, ' สัปดาห์').replace(/ days\b/g, ' วัน')
+}
+
+function billingDayWords(value: string) {
+  if (value === 'today') return 'วันนี้'
+  if (value === '1 day') return '1 วัน'
+  const many = /^(\d+) days$/.exec(value)
+  return many ? `${many[1]} วัน` : value
+}
+
+function billingPhrase(text: string) {
+  if (text === 'Ends today') return 'สิ้นสุดวันนี้'
+  const daysLeft = /^(\d+) days? left$/.exec(text)
+  if (daysLeft) return `เหลืออีก ${daysLeft[1]} วัน`
+  const trialBody = /^Your free trial ends on (.+)\. After that it's (.+)\.$/.exec(text)
+  if (trialBody) return `ช่วงทดลองใช้ฟรีสิ้นสุดวันที่ ${billingThaiDate(trialBody[1])} หลังจากนั้น ${billingThaiPrice(trialBody[2])} ครับ`
+  const renews = /^Renews on (.+)$/.exec(text)
+  if (renews) return `ต่ออายุวันที่ ${billingThaiDate(renews[1])}`
+  const ending = /^Your plan ends on (.+)\. You can keep using OPOS until then\.$/.exec(text)
+  if (ending) return `แพ็กเกจจะสิ้นสุดวันที่ ${billingThaiDate(ending[1])} ใช้งาน OPOS ได้ถึงวันนั้นครับ`
+  const ended = /^Your plan ended on (.+)\.$/.exec(text)
+  if (ended) return `แพ็กเกจสิ้นสุดเมื่อวันที่ ${billingThaiDate(ended[1])}`
+  const bannerEnding = /^Your plan ends in (.+) \((.+)\)\. Resume it to keep your plan\.$/.exec(text)
+  if (bannerEnding) return `แพ็กเกจจะสิ้นสุดใน ${billingDayWords(bannerEnding[1])} (${billingThaiDate(bannerEnding[2])}) ใช้แพ็กเกจต่อเพื่อไม่ให้หยุดชะงักครับ`
+  const bannerEndingToday = /^Your plan ends today \((.+)\)\. Resume it to keep your plan\.$/.exec(text)
+  if (bannerEndingToday) return `แพ็กเกจจะสิ้นสุดวันนี้ (${billingThaiDate(bannerEndingToday[1])}) ใช้แพ็กเกจต่อเพื่อไม่ให้หยุดชะงักครับ`
+  const bannerTrial = /^Your free trial ends in (.+) \((.+)\)\.$/.exec(text)
+  if (bannerTrial) return `ช่วงทดลองใช้ฟรีจะสิ้นสุดใน ${billingDayWords(bannerTrial[1])} (${billingThaiDate(bannerTrial[2])})`
+  const bannerTrialToday = /^Your free trial ends today \((.+)\)\.$/.exec(text)
+  if (bannerTrialToday) return `ช่วงทดลองใช้ฟรีจะสิ้นสุดวันนี้ (${billingThaiDate(bannerTrialToday[1])})`
+  const price = /^(.+ )?\/ (\d+ )?(month|year|week|day)s?$/.exec(text)
+  if (price) return billingThaiPrice(text)
+  return null
 }
 
 export function applyLanguage(language: Language) {

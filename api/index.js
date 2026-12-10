@@ -12,6 +12,8 @@ const { tableState, tableMutation, productInOpenOrder, changesOrderProduct } = r
 const { manualPayments, promptpayEnabled, validManualPayments } = require('../payment-methods');
 const { validSale, recordSale, editSale } = require('../sales');
 const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('../stock');
+const { billingConfig, billingView, saleBlocked, parseSignedEvent, readRawBody, checkoutResponse, portalResponse, priceResponse, requestOrigin } = require('../billing');
+const { applyPostgresBillingEvent } = require('../billing-postgres');
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2, idleTimeoutMillis: 10000 });
 const platform = platformPostgres(pool);
@@ -274,12 +276,24 @@ async function signup(req, res) {
   } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
 }
 
+async function billingWebhook(req, res) {
+  const raw = await readRawBody(req);
+  const stripe = billingConfig();
+  if (!stripe.enabled) return send(res, 503, { error: 'Billing is not configured' });
+  const parsed = parseSignedEvent(raw, req.headers['stripe-signature'], stripe.webhookSecret);
+  if (!parsed.ok) return send(res, parsed.status, { error: parsed.error });
+  if (!process.env.DATABASE_URL) return send(res, 503, { error: 'Database not configured' });
+  const result = await applyPostgresBillingEvent(pool, parsed.event);
+  return send(res, result.status, result.body);
+}
+
 module.exports = async function handler(req, res) {
   try {
-    if (!process.env.DATABASE_URL) return send(res, 503, { error: 'Database not configured' });
     const origin = req.headers.origin;
     if (!['GET', 'HEAD'].includes(req.method) && origin && origin !== `https://${req.headers.host}`) return send(res, 403, { error: 'Invalid origin' });
     let route = String(req.query.path || '').replace(/^\/+/, '');
+    if (route === 'billing/webhook' && req.method === 'POST') return await billingWebhook(req, res);
+    if (!process.env.DATABASE_URL) return send(res, 503, { error: 'Database not configured' });
     if (route.startsWith('platform/')) return await ownerRoute(req, res, route.slice('platform/'.length), send, () => body(req), { ...platform, query: req.query }, true);
     if (['login', 'signup', 'settings'].includes(route)) await ensureEmailStorage();
     const register = route.startsWith('register/');
@@ -415,6 +429,30 @@ module.exports = async function handler(req, res) {
       }
       return result;
     });
+    if (!register && route === 'billing/price' && req.method === 'GET') {
+      const result = await priceResponse();
+      return send(res, result.status, result.body);
+    }
+    if (!register && route === 'billing' && req.method === 'GET') {
+      const { rows } = await pool.query('SELECT payload FROM pos_state WHERE id = $1', [accountId]);
+      if (!rows.length) return send(res, 404, { error: 'Shop not found' });
+      return send(res, 200, billingView(rows[0].payload.billing));
+    }
+    if (!register && route === 'billing/checkout' && req.method === 'POST') {
+      const { rows } = await pool.query('SELECT c.email, s.payload FROM pos_credentials c JOIN pos_state s ON s.id = c.id WHERE c.id = $1', [accountId]);
+      if (!rows.length) return send(res, 404, { error: 'Shop not found' });
+      const result = await checkoutResponse({ billing: rows[0].payload.billing, accountId, email: rows[0].email, origin: requestOrigin(req, true) });
+      return send(res, result.status, result.body);
+    }
+    if (!register && route === 'billing/portal' && req.method === 'POST') {
+      const { rows } = await pool.query('SELECT payload FROM pos_state WHERE id = $1', [accountId]);
+      if (!rows.length) return send(res, 404, { error: 'Shop not found' });
+      const result = await portalResponse({ billing: rows[0].payload.billing, origin: requestOrigin(req, true) });
+      return send(res, result.status, result.body);
+    }
+    if (register && (route === 'billing/checkout' || route === 'billing/portal') && req.method === 'POST') {
+      return send(res, 403, { error: 'Billing is managed by the shop owner' });
+    }
     if (route === 'session' && req.method === 'GET') return send(res, 200, { ok: true });
     if (route === 'settings' && req.method === 'GET') {
       const { rows } = await pool.query('SELECT c.username, c.email, c.promptpay_id, s.payload FROM pos_credentials c JOIN pos_state s ON s.id = c.id WHERE c.id = $1', [accountId]);
@@ -494,6 +532,7 @@ module.exports = async function handler(req, res) {
         promptpayEnabled: promptpayEnabled(data, recipient),
         promptpayConfigured: promptpayEnabled(data, recipient) && !!recipient,
         manualPayments: manualPayments(data),
+        billing: billingView(shop.billing),
         ...((!register || registerRole !== 'cashier') && { stock: stockWithPacks(data), sales: sales(data) }),
         ...((!register || registerRole === 'owner') && { expenses: (data.expenses || []).filter(expense => expense.active !== false) }),
       });
@@ -644,7 +683,10 @@ module.exports = async function handler(req, res) {
       const order = await readBody();
       if (!validSale(order)) return send(res, 400, { error: 'Invalid sale' });
       const promptpayId = order.payment === 'cash' ? null : (await pool.query('SELECT promptpay_id FROM pos_credentials WHERE id = $1', [accountId])).rows[0]?.promptpay_id;
-      const result = await mutate((data, shop) => recordSale(data, order, branchId === 'main' ? promptpayId : data.promptpayId, shopSales(shop)));
+      const result = await mutate((data, shop) => {
+        if (saleBlocked(shop.billing)) return { status: 402, value: { error: 'Some parts of OPOS are paused until you subscribe again.' } };
+        return recordSale(data, order, branchId === 'main' ? promptpayId : data.promptpayId, shopSales(shop));
+      });
       return send(res, result.status, result.value);
     }
     return send(res, 404, { error: 'Not found' });

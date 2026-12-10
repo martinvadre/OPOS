@@ -13,6 +13,7 @@ const { tableState, tableMutation, productInOpenOrder, changesOrderProduct } = r
 const { manualPayments, promptpayEnabled, validManualPayments } = require('./payment-methods');
 const { validSale, recordSale, editSale } = require('./sales');
 const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('./stock');
+const { billingView, saleBlocked, parseSignedEvent, readRawBody, applyBillingEvent, fileBillingStore, requestOrigin, checkoutResponse, portalResponse, priceResponse, billingConfig } = require('./billing');
 
 const dataDir = process.env.POS_DATA_DIR || __dirname;
 const passwordFile = path.join(dataDir, 'password.hash');
@@ -159,6 +160,19 @@ async function handler(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   if (!['GET', 'HEAD'].includes(req.method) && !sameOrigin(req)) return send(res, 403, { error: 'Invalid origin' });
   const secure = !!req.socket.encrypted || req.headers['x-forwarded-proto'] === 'https';
+  if (url.pathname === '/api/billing/webhook' && req.method === 'POST') {
+    try {
+      const raw = await readRawBody(req);
+      const stripe = billingConfig();
+      if (!stripe.enabled) return send(res, 503, { error: 'Billing is not configured' });
+      const parsed = parseSignedEvent(raw, req.headers['stripe-signature'], stripe.webhookSecret);
+      if (!parsed.ok) return send(res, parsed.status, { error: parsed.error });
+      const result = await applyBillingEvent(parsed.event, fileBillingStore(shops, saveShop));
+      return send(res, result.status, result.body);
+    } catch (error) {
+      return send(res, error.statusCode === 413 ? 413 : 500, { error: error.statusCode === 413 ? 'Request too large' : 'Server error' });
+    }
+  }
   if (url.pathname.startsWith('/api/platform/')) {
     const query = Object.fromEntries(url.searchParams);
     const preview = process.env.POS_PREVIEW === '1' && req.socket.localAddress === '127.0.0.1'
@@ -380,6 +394,22 @@ async function handler(req, res) {
       saveShop(accountId, nextShop);
     };
     const branchRecipient = () => branchId === 'main' ? promptpayId(accountId) : data.promptpayId || '';
+    if (!register && route === 'billing' && req.method === 'GET') return send(res, 200, billingView(shop.billing));
+    if (!register && route === 'billing/price' && req.method === 'GET') {
+      const result = await priceResponse();
+      return send(res, result.status, result.body);
+    }
+    if (!register && route === 'billing/checkout' && req.method === 'POST') {
+      const result = await checkoutResponse({ billing: shop.billing, accountId, email: credentials(accountId).email, origin: requestOrigin(req, secure) });
+      return send(res, result.status, result.body);
+    }
+    if (!register && route === 'billing/portal' && req.method === 'POST') {
+      const result = await portalResponse({ billing: shop.billing, origin: requestOrigin(req, secure) });
+      return send(res, result.status, result.body);
+    }
+    if (register && (route === 'billing/checkout' || route === 'billing/portal') && req.method === 'POST') {
+      return send(res, 403, { error: 'Billing is managed by the shop owner' });
+    }
     if (url.pathname === '/api/session' && req.method === 'GET') return send(res, 200, { ok: true });
     if (url.pathname === '/api/settings' && req.method === 'GET') return send(res, 200, { username: credentials(accountId).username, email: credentials(accountId).email || '', promptpayId: branchRecipient(), promptpayEnabled: promptpayEnabled(data, branchRecipient()), manualPayments: manualPayments(data) });
     if (url.pathname === '/api/settings' && req.method === 'PUT') {
@@ -435,6 +465,7 @@ async function handler(req, res) {
         promptpayEnabled: promptpayEnabled(data, branchRecipient()),
         promptpayConfigured: promptpayEnabled(data, branchRecipient()) && !!branchRecipient(),
         manualPayments: manualPayments(data),
+        billing: billingView(shop.billing),
         ...((!register || registerRole !== 'cashier') && { stock: stockWithPacks(data), sales: sales(data) }),
         ...((!register || registerRole === 'owner') && { expenses: (data.expenses || []).filter(expense => expense.active !== false) }),
       });
@@ -582,6 +613,7 @@ async function handler(req, res) {
       return send(res, result.status, result.value);
     }
     if (url.pathname === '/api/sales' && req.method === 'POST') {
+      if (saleBlocked(shop.billing)) return send(res, 402, { error: 'Some parts of OPOS are paused until you subscribe again.' });
       const order = requestBody;
       if (!validSale(order)) return send(res, 400, { error: 'Invalid sale' });
       const next = structuredClone(data);

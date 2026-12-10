@@ -1,4 +1,5 @@
 const crypto = require('node:crypto');
+const { billingUi } = require('./billing');
 
 const ownerSessionSeconds = 3600;
 
@@ -109,6 +110,7 @@ function recordActivity(shop, event) {
 
 const accountPageSize = 25;
 const publicAccount = (id, { username, email }, shop) => ({
-  id, username, email: email || '', name: shop.shopName || '', suspended: shop.platformSuspended === true, activity: shop.platformActivity || {},
+  id, username, email: email || '', name: shop.shopName || '', suspended: shop.platformSuspended === true,
+  subscription: billingUi(shop.billing).state, activity: shop.platformActivity || {},
 });
 module.exports = { ownerRoute, normalizeCode, redeemCode, activityType, recordActivity, accountPageSize, publicAccount };

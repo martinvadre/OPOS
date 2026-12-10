@@ -1,0 +1,274 @@
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
+const os = require('node:os');
+const fs = require('node:fs');
+const path = require('node:path');
+const billing = require('../billing');
+const { applyPostgresBillingEvent } = require('../billing-postgres');
+
+const secretKey = 'sk_test_fixturekey';
+const webhookSecret = 'whsec_fixturesecret';
+const priceId = 'price_fixture';
+const stripeEnv = { STRIPE_SECRET_KEY: secretKey, STRIPE_WEBHOOK_SECRET: webhookSecret, STRIPE_PRICE_ID: priceId };
+
+function sign(secret, payload, timestamp = Math.floor(Date.now() / 1000)) {
+  const digest = crypto.createHmac('sha256', secret).update(`${timestamp}.${payload}`).digest('hex');
+  return { header: `t=${timestamp},v1=${digest}`, timestamp };
+}
+
+function subscriptionEvent(status, extra = {}, created = 100) {
+  return {
+    id: 'evt_fixture', type: 'customer.subscription.updated', created,
+    data: { object: {
+      id: 'sub_fixture', object: 'subscription', customer: 'cus_fixture', status,
+      cancel_at_period_end: false, current_period_end: 1_800_000_000, trial_end: null,
+      metadata: { accountId: '1' }, items: { data: [{ price: { id: priceId }, current_period_end: 1_800_000_000 }] },
+      ...extra,
+    } },
+  };
+}
+
+test('billing stays disabled until every Stripe setting is valid', () => {
+  assert.equal(billing.billingConfig({}).enabled, false);
+  assert.equal(billing.billingConfig({ ...stripeEnv, STRIPE_PRICE_ID: '' }).enabled, false);
+  assert.equal(billing.billingConfig({ ...stripeEnv, OPOS_BILLING_ENFORCE: '1' }).enforce, true);
+  assert.equal(billing.billingConfig({ OPOS_BILLING_ENFORCE: '1' }).enforce, false);
+  assert.equal(billing.billingConfig({ ...stripeEnv, OPOS_BILLING_ENFORCE: 'true' }).enforce, false);
+  assert.equal(billing.saleBlocked({ status: 'canceled' }, { ...stripeEnv, OPOS_BILLING_ENFORCE: '1' }), true);
+  assert.equal(billing.saleBlocked({ status: 'canceled' }, stripeEnv), false);
+  assert.equal(billing.saleBlocked({ status: 'past_due' }, { ...stripeEnv, OPOS_BILLING_ENFORCE: '1' }), false);
+  assert.equal(billing.saleBlocked(undefined, { ...stripeEnv, OPOS_BILLING_ENFORCE: '1' }), false);
+  const hidden = billing.billingView({ status: 'active' }, {});
+  assert.equal(hidden.enabled, false);
+  assert.equal(hidden.locked, false);
+});
+
+test('Stripe signature rejects tampering and accepts the raw body', () => {
+  const payload = '{"id":"evt_fixture"}';
+  const signed = sign(webhookSecret, payload);
+  assert.equal(billing.verifyStripeSignature(payload, signed.header, webhookSecret), true);
+  assert.equal(billing.verifyStripeSignature(payload, signed.header, 'whsec_othersecret'), false);
+  assert.equal(billing.verifyStripeSignature(`${payload} `, signed.header, webhookSecret), false);
+  assert.equal(billing.verifyStripeSignature(payload, sign(webhookSecret, payload, signed.timestamp - 301).header, webhookSecret), false);
+  assert.equal(billing.verifyStripeSignature(payload, '', webhookSecret), false);
+  const wrong = crypto.createHmac('sha256', webhookSecret).update(`0.${payload}`).digest('hex');
+  assert.equal(billing.verifyStripeSignature(payload, `${signed.header},v1=${wrong}`.replace(signed.header, `t=${signed.timestamp},v1=${wrong}`), webhookSecret), false);
+  assert.equal(billing.verifyStripeSignature(payload, `t=${signed.timestamp},v1=${wrong},v1=${signed.header.split('v1=')[1]}`, webhookSecret), true);
+  assert.equal(billing.parseSignedEvent(null, signed.header, webhookSecret).status, 400);
+  assert.equal(billing.parseSignedEvent(payload, 't=1,v1=nope', webhookSecret).error, 'Invalid Stripe signature');
+});
+
+test('subscription events map to the billing card states', () => {
+  const now = 1_700_000_000_000;
+  const day = 86400;
+  const view = (record, env = stripeEnv) => billing.billingView(record, env, now);
+  assert.equal(view({ status: 'trialing', trialEnd: now / 1000 + 3 * day + 10 }).state, 'trial');
+  assert.equal(view({ status: 'trialing', trialEnd: now / 1000 + 3 * day + 10 }).daysLeft, 3);
+  assert.equal(view({ status: 'trialing', cancelAtPeriodEnd: true, currentPeriodEnd: now / 1000 + day }).state, 'ending');
+  assert.equal(view({ status: 'active' }).state, 'active');
+  assert.equal(view({ status: 'active', cancelAtPeriodEnd: true, currentPeriodEnd: now / 1000 + 100 }).state, 'ending');
+  assert.equal(view({ status: 'active', cancelAtPeriodEnd: true, currentPeriodEnd: now / 1000 + 100 }).daysLeft, 0);
+  assert.equal(view({ status: 'past_due' }).state, 'past_due');
+  assert.equal(view({ status: 'unpaid' }, { ...stripeEnv, OPOS_BILLING_ENFORCE: '1' }).locked, true);
+  assert.equal(view({ status: 'past_due' }, { ...stripeEnv, OPOS_BILLING_ENFORCE: '1' }).locked, false);
+  assert.equal(view({ status: 'canceled', currentPeriodEnd: now / 1000 - day }).state, 'expired');
+  assert.equal(view({ status: 'incomplete' }).state, 'incomplete');
+  assert.equal(view({ status: 'incomplete_expired' }).state, 'none');
+  assert.equal(view({ status: 'paused' }).state, 'none');
+  const shop = {};
+  const active = billing.reduceBilling(shop, subscriptionEvent('active', {}, 10));
+  assert.equal(active.billing.status, 'active');
+  const older = billing.reduceBilling({ billing: active.billing }, subscriptionEvent('canceled', {}, 9));
+  assert.equal(older.ignored, true);
+  assert.equal(older.billing.status, 'active');
+  const trial = billing.reduceBilling(shop, subscriptionEvent('trialing', { trial_end: 1_700_086_400 }, 11));
+  assert.equal(trial.billing.status, 'trialing');
+  assert.equal(trial.billing.trialEnd, 1_700_086_400);
+  const unpaid = billing.reduceBilling(shop, subscriptionEvent('unpaid', {}, 12));
+  assert.equal(unpaid.billing.status, 'unpaid');
+  const checkout = billing.reduceBilling(shop, {
+    type: 'checkout.session.completed', created: 13,
+    data: { object: { mode: 'subscription', customer: 'cus_fixture', subscription: 'sub_fixture', metadata: { accountId: '1' } } },
+  });
+  assert.equal(checkout.billing.status, 'none');
+  assert.equal(checkout.billing.customerId, 'cus_fixture');
+  assert.equal(billing.reduceBilling({ billing: { customerId: 'cus_fixture', status: 'active' } }, subscriptionEvent('past_due', { customer: 'cus_other' }, 20)).ignored, true);
+});
+
+test('checkout uses the configured Stripe price and portal stays on Stripe hosts', async () => {
+  let body = '';
+  const fetchImpl = async (url, options) => {
+    body = String(options.body || '');
+    assert.equal(url, 'https://api.stripe.com/v1/checkout/sessions');
+    assert.equal(options.headers.Authorization, `Bearer ${secretKey}`);
+    return { ok: true, json: async () => ({ url: 'https://checkout.stripe.com/c/pay/cs_fixture' }) };
+  };
+  const started = await billing.checkoutResponse({
+    billing: {}, accountId: 7, email: '', origin: 'https://shop.example', env: stripeEnv, fetchImpl,
+  });
+  assert.equal(started.status, 200);
+  const decoded = decodeURIComponent(body);
+  assert.match(decoded, new RegExp(`line_items\\[0\\]\\[price\\]=${priceId}`));
+  assert.equal(decoded.includes('unit_amount'), false);
+  assert.match(decoded, /allow_promotion_codes=true/);
+  assert.match(decoded, /billing=cancelled/);
+  const blocked = await billing.checkoutResponse({
+    billing: { status: 'active', customerId: 'cus_fixture' }, accountId: 7, origin: 'https://shop.example', env: stripeEnv, fetchImpl,
+  });
+  assert.equal(blocked.status, 409);
+  const disabled = await billing.checkoutResponse({ billing: {}, accountId: 7, origin: 'https://shop.example', env: {}, fetchImpl });
+  assert.equal(disabled.status, 503);
+  const price = await billing.fetchStripePrice({
+    secretKey, priceId, fetchImpl: async (url) => {
+      assert.equal(url, `https://api.stripe.com/v1/prices/${priceId}`);
+      return { ok: true, json: async () => ({ unit_amount: 39900, currency: 'thb', recurring: { interval: 'month', interval_count: 1, trial_period_days: 14 } }) };
+    },
+  });
+  assert.deepEqual(price, { amount: 39900, currency: 'thb', interval: 'month', intervalCount: 1, trialPeriodDays: 14 });
+  const missing = await billing.priceResponse({ env: {} });
+  assert.equal(missing.status, 404);
+});
+
+test('webhook updates the matching shop and ignores a bad signature', async () => {
+  const shops = new Map([[1, { products: [], sales: [] }], [2, { products: [], sales: [], billing: { customerId: 'cus_other', status: 'active' } }]]);
+  const saves = [];
+  const store = billing.fileBillingStore(shops, (id, shop) => { saves.push(id); shops.set(id, shop); });
+  const event = subscriptionEvent('active');
+  const applied = await billing.applyBillingEvent(event, store);
+  assert.equal(applied.body.received, true);
+  assert.equal(shops.get(1).billing.status, 'active');
+  const conflict = await billing.applyBillingEvent(subscriptionEvent('past_due', { customer: 'cus_other', metadata: { accountId: '1' } }, 200), store);
+  assert.equal(conflict.body.ignored, true);
+  assert.equal(shops.get(1).billing.status, 'active');
+  assert.equal(saves.length, 1);
+});
+
+test('postgres billing update stores the webhook status', async () => {
+  const state = new Map([[1, { products: [], sales: [] }]]);
+  const client = {
+    async query(sql, params) {
+      if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [] };
+      if (sql.includes('SELECT id FROM pos_state')) {
+        const rows = [];
+        for (const [id, payload] of state) {
+          if ((params[0] && payload.billing?.customerId === params[0]) || (params[1] && payload.billing?.subscriptionId === params[1])) rows.push({ id });
+        }
+        return { rows };
+      }
+      if (sql.includes('SELECT payload')) {
+        const payload = state.get(params[0]);
+        return { rows: payload ? [{ payload }] : [] };
+      }
+      if (sql.startsWith('UPDATE')) { state.set(params[0], params[1]); return { rowCount: 1 }; }
+      throw new Error(`unexpected ${sql}`);
+    },
+    release() {},
+  };
+  const result = await applyPostgresBillingEvent({ connect: async () => client }, subscriptionEvent('past_due'));
+  assert.equal(result.status, 200);
+  assert.equal(state.get(1).billing.status, 'past_due');
+});
+
+test('file server keeps sales open unless the hard lock is on', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pos-billing-'));
+  const cwd = path.join(__dirname, '..');
+  const setup = spawn(process.execPath, ['server.js', '--set-password'], { cwd, env: { ...process.env, POS_DATA_DIR: dir }, stdio: ['pipe', 'ignore', 'inherit'] });
+  setup.stdin.end('test-password-123');
+  await new Promise((resolve, reject) => setup.on('exit', code => code === 0 ? resolve() : reject(new Error('Password setup failed'))));
+
+  async function boot(extra = {}) {
+    const port = 33000 + Math.floor(Math.random() * 20000);
+    const env = { ...process.env, POS_DATA_DIR: dir, PORT: String(port), ...extra };
+    for (const name of ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PRICE_ID', 'OPOS_BILLING_ENFORCE']) {
+      if (!(name in extra)) delete env[name];
+    }
+    const child = spawn(process.execPath, ['server.js'], { cwd, env, stdio: 'ignore' });
+    const base = `http://127.0.0.1:${port}`;
+    for (let i = 0; i < 100; i++) {
+      try { await fetch(base); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
+    }
+    return { child, base };
+  }
+
+  let cookie = '';
+  let productId = 0;
+  const call = (base, route, method = 'GET', payload, headers = {}) => fetch(`${base}/api/${route}`, {
+    method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}), ...headers }, body: payload === undefined ? undefined : typeof payload === 'string' ? payload : JSON.stringify(payload),
+  }).then(async response => {
+    if (route === 'login' && response.ok) cookie = response.headers.get('set-cookie').split(';')[0];
+    return { status: response.status, data: await response.json() };
+  });
+
+  const plain = await boot();
+  try {
+    assert.equal((await call(plain.base, 'billing/webhook', 'POST', '{}')).status, 503);
+    assert.equal((await call(plain.base, 'login', 'POST', { username: 'admin', password: 'test-password-123' })).status, 200);
+    assert.equal((await call(plain.base, 'billing')).data.enabled, false);
+    const product = await call(plain.base, 'products', 'POST', { name: 'Tea', price: 250, addons: [] });
+    productId = product.data.id;
+    const order = { requestId: crypto.randomUUID(), payment: 'cash', received: 250, items: [{ id: productId, quantity: 1, addons: [] }] };
+    assert.equal((await call(plain.base, 'sales', 'POST', order)).status, 201);
+  } finally {
+    await new Promise(resolve => { plain.child.once('exit', resolve); plain.child.kill(); });
+  }
+
+  const live = await boot(stripeEnv);
+  try {
+    const bad = await call(live.base, 'billing/webhook', 'POST', '{"type":"customer.subscription.updated"}', { 'stripe-signature': 't=1,v1=deadbeef' });
+    assert.equal(bad.status, 400);
+    assert.equal((await call(live.base, 'billing')).data.state, 'none');
+    const event = subscriptionEvent('past_due');
+    const raw = JSON.stringify(event);
+    const signed = sign(webhookSecret, raw);
+    assert.equal((await call(live.base, 'billing/webhook', 'POST', raw, { 'stripe-signature': signed.header })).status, 200);
+    assert.equal((await call(live.base, 'billing')).data.state, 'past_due');
+    const sale = { requestId: crypto.randomUUID(), payment: 'cash', received: 250, items: [{ id: productId, quantity: 1, addons: [] }] };
+    assert.equal((await call(live.base, 'sales', 'POST', sale)).status, 201);
+    const canceled = subscriptionEvent('canceled', {}, 300);
+    const canceledRaw = JSON.stringify(canceled);
+    assert.equal((await call(live.base, 'billing/webhook', 'POST', canceledRaw, { 'stripe-signature': sign(webhookSecret, canceledRaw).header })).status, 200);
+    assert.equal((await call(live.base, 'state')).data.billing.state, 'expired');
+    assert.equal((await call(live.base, 'state')).data.billing.locked, false);
+    assert.equal((await call(live.base, 'sales', 'POST', { ...sale, requestId: crypto.randomUUID() })).status, 201);
+  } finally {
+    await new Promise(resolve => { live.child.once('exit', resolve); live.child.kill(); });
+  }
+
+  const locked = await boot({ ...stripeEnv, OPOS_BILLING_ENFORCE: '1' });
+  try {
+    assert.equal((await call(locked.base, 'billing')).data.locked, true);
+    assert.equal((await call(locked.base, 'sales', 'POST', { requestId: crypto.randomUUID(), payment: 'cash', received: 250, items: [{ id: productId, quantity: 1, addons: [] }] })).status, 402);
+    const active = subscriptionEvent('active', {}, 400);
+    const activeRaw = JSON.stringify(active);
+    assert.equal((await call(locked.base, 'billing/webhook', 'POST', activeRaw, { 'stripe-signature': sign(webhookSecret, activeRaw).header })).status, 200);
+    assert.equal((await call(locked.base, 'sales', 'POST', { requestId: crypto.randomUUID(), payment: 'cash', received: 250, items: [{ id: productId, quantity: 1, addons: [] }] })).status, 201);
+  } finally {
+    await new Promise(resolve => { locked.child.once('exit', resolve); locked.child.kill(); });
+  }
+});
+
+test('api webhook rejects a bad signature without a database', async () => {
+  const previous = { ...process.env };
+  Object.assign(process.env, stripeEnv);
+  delete process.env.DATABASE_URL;
+  try {
+    const handler = require('../api/index');
+    const res = { statusCode: 0, body: null, status(code) { this.statusCode = code; return this; }, setHeader() {}, json(data) { this.body = data; } };
+    const raw = '{"type":"customer.subscription.updated"}';
+    await handler({ method: 'POST', query: { path: 'billing/webhook' }, body: raw, headers: { host: 'localhost', 'stripe-signature': 't=1,v1=deadbeef' } }, res);
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.body.error, 'Invalid Stripe signature');
+    const off = { statusCode: 0, body: null, status(code) { this.statusCode = code; return this; }, setHeader() {}, json(data) { this.body = data; } };
+    delete process.env.STRIPE_SECRET_KEY;
+    await handler({ method: 'POST', query: { path: 'billing/webhook' }, body: '{}', headers: { host: 'localhost' } }, off);
+    assert.equal(off.statusCode, 503);
+    assert.equal(off.body.error, 'Billing is not configured');
+  } finally {
+    for (const name of ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PRICE_ID', 'DATABASE_URL']) {
+      if (previous[name] === undefined) delete process.env[name];
+      else process.env[name] = previous[name];
+    }
+  }
+});
