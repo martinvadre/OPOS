@@ -171,16 +171,40 @@ test('postgres billing update stores the webhook status', async () => {
   assert.equal(state.get(1).billing.status, 'past_due');
 });
 
+test('.env.local fills unset variables and does not replace existing ones', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opos-env-'));
+  const file = path.join(dir, 'stripe.env');
+  fs.writeFileSync(file, 'STRIPE_SECRET_KEY=sk_test_fromfile00\nSTRIPE_PRICE_ID=price_fromfile\n');
+  const script = `
+    const fs = require('node:fs');
+    const { loadLocalEnv } = require(${JSON.stringify(path.join(__dirname, '..', 'local-env.js'))});
+    process.env.STRIPE_SECRET_KEY = 'sk_test_already00';
+    delete process.env.STRIPE_PRICE_ID;
+    process.env.OPOS_ENV_FILE = ${JSON.stringify(file)};
+    loadLocalEnv();
+    fs.writeFileSync(${JSON.stringify(file)}, 'STRIPE_WEBHOOK_SECRET=whsec_fromfile00\\n');
+    process.env.OPOS_ENV_FILE = '0';
+    loadLocalEnv();
+    console.log(JSON.stringify({ key: process.env.STRIPE_SECRET_KEY, price: process.env.STRIPE_PRICE_ID, hook: process.env.STRIPE_WEBHOOK_SECRET || '' }));
+  `;
+  const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'inherit'] });
+  let output = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  const code = await new Promise(resolve => child.on('exit', resolve));
+  assert.equal(code, 0);
+  assert.deepEqual(JSON.parse(output), { key: 'sk_test_already00', price: 'price_fromfile', hook: '' });
+});
+
 test('file server keeps sales open unless the hard lock is on', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pos-billing-'));
   const cwd = path.join(__dirname, '..');
-  const setup = spawn(process.execPath, ['server.js', '--set-password'], { cwd, env: { ...process.env, POS_DATA_DIR: dir }, stdio: ['pipe', 'ignore', 'inherit'] });
+  const setup = spawn(process.execPath, ['server.js', '--set-password'], { cwd, env: { ...process.env, POS_DATA_DIR: dir, OPOS_ENV_FILE: '0' }, stdio: ['pipe', 'ignore', 'inherit'] });
   setup.stdin.end('test-password-123');
   await new Promise((resolve, reject) => setup.on('exit', code => code === 0 ? resolve() : reject(new Error('Password setup failed'))));
 
   async function boot(extra = {}) {
     const port = 33000 + Math.floor(Math.random() * 20000);
-    const env = { ...process.env, POS_DATA_DIR: dir, PORT: String(port), ...extra };
+    const env = { ...process.env, POS_DATA_DIR: dir, PORT: String(port), OPOS_ENV_FILE: '0', ...extra };
     for (const name of ['STRIPE_SECRET_KEY', 'STRIPE_WEBHOOK_SECRET', 'STRIPE_PRICE_ID', 'OPOS_BILLING_ENFORCE']) {
       if (!(name in extra)) delete env[name];
     }

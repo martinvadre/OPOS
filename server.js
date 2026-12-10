@@ -5,6 +5,8 @@ const { normalizeEmail, sessionCookie, sessionToken, selectedProfile, browserSes
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { loadLocalEnv } = require('./local-env');
+if (require.main === module || process.env.POS_PREVIEW === '1') loadLocalEnv();
 const crypto = require('node:crypto');
 const promptpayPayload = require('promptpay-qr');
 const QRCode = require('qrcode');

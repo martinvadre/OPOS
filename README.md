@@ -43,3 +43,5 @@ Set `OPOS_BILLING_ENFORCE=1` to show the restricted screen and refuse new sales 
 Stripe pay-as-you-go Billing has no monthly fee. Stripe charges its payment processing fee plus 0.7% of subscription volume on each paid invoice. Card rates depend on the country and are listed at [stripe.com/pricing](https://stripe.com/pricing). Do not enable Stripe's monthly Billing contract or a custom portal domain. OPOS discount codes are not Stripe coupons. Shop owners can enter a Stripe promotion code on Checkout when one exists in the Stripe Dashboard.
 
 Use Stripe test mode until real charges are intended. Live keys (`sk_live_...`) charge real cards. See `.env.example` for the variable names.
+
+Local preview and `node server.js` load `.env.local` from the project root when that file exists. It is gitignored. Existing environment variables win over the file. Copy `.env.example` to `.env.local`, add the Stripe test values, then restart `npm run preview:local`. The local webhook URL is `http://127.0.0.1:3000/api/billing/webhook`.

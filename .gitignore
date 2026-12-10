@@ -10,6 +10,7 @@ dist/
 .vercel
 .env*
 !.env.example
+.env.local
 .DS_Store
 
 .opos-preview/
