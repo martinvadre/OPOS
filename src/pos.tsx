@@ -956,7 +956,7 @@ export function App() {
       <Card className="w-full max-w-sm border-0 bg-background shadow-sm">
         <CardHeader className="items-center text-center">
           <span role="img" aria-label="OPOS" className="mx-auto mb-3 size-16 bg-primary mask-[url(/assets/opos-sidebar.png)] mask-contain mask-center mask-no-repeat" />
-          <CardTitle className="text-2xl tracking-tight">{authMode === 'signin' ? 'Welcome back' : 'Create an account'}</CardTitle>
+          <h1 className="text-2xl leading-none font-semibold tracking-tight">{authMode === 'signin' ? 'Welcome back' : 'Create an account'}</h1>
         </CardHeader>
         <CardContent>
           <form onSubmit={authMode === 'signin' ? login : signup} className="space-y-4">
@@ -969,7 +969,7 @@ export function App() {
               <div>
                 <label htmlFor="accept-terms" className="cursor-pointer">I agree to the</label>{' '}
                 <Dialog>
-                  <DialogTrigger asChild><button type="button" className="inline text-left font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary-ink">Terms and conditions</button></DialogTrigger>
+                  <DialogTrigger asChild><button type="button" className="inline-flex min-h-[44pt] items-center text-left font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary-ink">Terms and conditions</button></DialogTrigger>
                   <DialogContent className="max-w-[min(22rem,calc(100%-24pt))] sm:max-w-[22rem]">
                     <DialogHeader className="text-left">
                       <DialogTitle className="pr-9 text-base leading-7">Terms and conditions</DialogTitle>
@@ -980,12 +980,12 @@ export function App() {
               </div>
             </div>}
             {notification}
-            <Button className="w-full" disabled={busy || (authMode === 'signup' && !acceptedTerms)}>{authMode === 'signin' ? 'Sign in' : 'Sign up'}</Button>
-            <p className="text-center text-sm text-muted-foreground">{authMode === 'signin' ? "Don't have an account?" : 'Have an account?'} <button type="button" className="font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary-ink" onClick={() => { setAuthMode(authMode === 'signin' ? 'signup' : 'signin'); setPassword(''); setSignupConfirm(''); setAcceptedTerms(false); setNotice(null) }}>{authMode === 'signin' ? 'Sign up' : 'Sign in'}</button></p>
+            <Button className="min-h-[44pt] w-full" disabled={busy || (authMode === 'signup' && !acceptedTerms)}>{authMode === 'signin' ? 'Sign in' : 'Sign up'}</Button>
+            <p className="text-center text-sm text-muted-foreground">{authMode === 'signin' ? "Don't have an account?" : 'Have an account?'} <button type="button" className="inline-flex min-h-[44pt] items-center px-2 font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary-ink" onClick={() => { setAuthMode(authMode === 'signin' ? 'signup' : 'signin'); setPassword(''); setSignupConfirm(''); setAcceptedTerms(false); setNotice(null) }}>{authMode === 'signin' ? 'Sign up' : 'Sign in'}</button></p>
           </form>
-          {authMode === 'signin' && <div className="mt-3 flex flex-wrap justify-center gap-3">
-            <button type="button" className="text-sm font-medium text-muted-foreground underline underline-offset-2" onClick={() => { setLegacyLogin(!legacyLogin); setLoginEmail('') }}>{legacyLogin ? 'Sign in with email' : 'Sign in to a legacy account'}</button>
-            <a href="/pos?setup" className="inline-block text-sm font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary-ink">Set up POS</a>
+          {authMode === 'signin' && <div className="mt-1 flex flex-wrap items-center justify-center">
+            <button type="button" className="inline-flex min-h-[44pt] items-center px-3 text-sm font-medium text-muted-foreground underline underline-offset-2" onClick={() => { setLegacyLogin(!legacyLogin); setLoginEmail('') }}>{legacyLogin ? 'Sign in with email' : 'Sign in to a legacy account'}</button>
+            <a href="/pos?setup" className="inline-flex min-h-[44pt] items-center px-3 text-sm font-medium text-muted-foreground underline underline-offset-2 transition-colors hover:text-primary-ink">Set up POS</a>
           </div>}
           {profiles.length > 0 && <div className="mt-inset grid gap-2 border-t border-border pt-inset">
             {profiles.map(profile => <Button key={profile.id} type="button" variant="outline" onClick={() => selectProfile(profile.id)}><span>Continue as</span><span className="truncate" translate="no">{profile.name || `Store #${profile.id}`}</span></Button>)}

@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { pairingFailureMessage } from '@/pairing-failure'
 import { PairingQrScanner } from '@/pairing-qr-scanner'
 import { Select } from '@/components/ui/select'
 
@@ -38,7 +39,7 @@ export function RegisterAccess({ request, onUnlock }: { request: Request; onUnlo
     setError('')
     setBusy(true)
     try { setPairing(await request<Pairing>('pair', 'POST')) }
-    catch (cause) { setError((cause as Error).message) }
+    catch (cause) { setError(pairingFailureMessage(cause)) }
     finally { starting.current = false; setBusy(false) }
   }
 
@@ -73,26 +74,37 @@ export function RegisterAccess({ request, onUnlock }: { request: Request; onUnlo
 
   return <main className="grid min-h-svh place-items-center bg-[#f6f8fc] p-inset">
     <Card className="w-full max-w-sm border-0 bg-background shadow-sm">
-      <CardHeader className="text-center">
+      <CardHeader className="items-center text-center">
         {pairing?.paired ? <>
-          <CardTitle className="text-xl wrap-anywhere" translate="no">{pairing.storeName || 'OPOS'}</CardTitle>
+          <h1 className="text-xl leading-none font-semibold wrap-anywhere" translate="no">{pairing.storeName || 'OPOS'}</h1>
           {(pairing.branchName || pairing.name) && <p className="text-sm text-muted-foreground wrap-anywhere" translate="no">{[pairing.branchName, pairing.name].filter(Boolean).join(' · ')}</p>}
-        </> : <CardTitle className="text-xl">Link this device</CardTitle>}
+        </> : <>
+          <span role="img" aria-label="OPOS" className="mx-auto mb-3 size-16 bg-primary mask-[url(/assets/opos-sidebar.png)] mask-contain mask-center mask-no-repeat" />
+          <h1 className="text-xl leading-none font-semibold">Link this device</h1>
+          <p className="text-sm text-muted-foreground">Point of sale for your shop.</p>
+        </>}
       </CardHeader>
       <CardContent className="space-y-4">
         {pairing?.paired ? <form onSubmit={unlock} className="space-y-3">
-          {pairing.role === 'owner' && <a href="/manage" target="_blank" rel="noopener" className="block text-center text-sm font-medium text-primary-ink underline">Sign in as shop owner</a>}
+          {pairing.role === 'owner' && <a href="/manage" target="_blank" rel="noopener" className="inline-flex min-h-[44pt] w-full items-center justify-center text-center text-sm font-medium text-primary-ink underline">Sign in as shop owner</a>}
           <Label htmlFor="register-pin">Device PIN</Label>
           <Input id="register-pin" type="password" inputMode="numeric" pattern={pinPattern} title={pinLengthHint} maxLength={6} autoComplete="off" value={pin} onChange={event => setPin(event.target.value)} required />
-          <Button className="w-full" disabled={busy}>Unlock</Button>
-        </form> : pairing?.code ? <>
-          <img src={pairing.qr} alt="Scan to approve this register" width={240} height={240} className="mx-auto max-w-full" />
-          <p className="text-center text-sm text-muted-foreground">Scan with an owner’s device or share this code with the owner.</p>
-          <p className="text-center font-mono text-xl font-semibold tracking-widest" translate="no">{pairing.code}</p>
-          <p className="text-center text-sm text-muted-foreground" role="status">Waiting for approval</p>
-          <a className="block text-center text-sm font-medium text-primary-ink underline" href={`/manage#pair=${pairing.code}`} target="_blank" rel="noopener">Approve on this browser</a>
-        </> : <Button type="button" className="w-full" disabled={busy} onClick={start}>{busy ? 'Loading…' : 'Get pairing code'}</Button>}
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+          <Button className="min-h-[44pt] w-full" disabled={busy}>Unlock</Button>
+        </form> : <>
+          <div className="relative mx-auto aspect-square w-[180pt] max-w-full overflow-hidden bg-muted">
+            {pairing?.qr
+              ? <img src={pairing.qr} alt="Scan to approve this register" width={240} height={240} className="size-full" />
+              : error && <p role="alert" className="absolute inset-0 grid place-items-center px-3 text-center text-sm text-balance text-destructive">{error}</p>}
+          </div>
+          <p className="text-center text-sm text-balance text-muted-foreground">Scan with an owner’s device or share this code with the owner.</p>
+          <p className="min-h-[15pt] text-center font-mono text-xl leading-none font-semibold tracking-widest" translate="no">{pairing?.code || '\u00a0'}</p>
+          <p className="min-h-[1.25em] text-center text-sm text-muted-foreground" role="status">{pairing?.code ? 'Waiting for approval' : '\u00a0'}</p>
+          {pairing?.code ? <Button asChild className="min-h-[44pt] w-full">
+            <a href={`/manage#pair=${pairing.code}`} target="_blank" rel="noopener">Approve on this browser</a>
+          </Button> : <Button type="button" className="min-h-[44pt] w-full" disabled={busy} onClick={start}>{busy ? 'Loading…' : error ? 'Try again' : 'Get pairing code'}</Button>}
+          <a href="/manage" className="inline-flex min-h-[44pt] w-full items-center justify-center px-3 text-center text-sm font-medium text-primary-ink underline underline-offset-2">Shop owner? Sign in or create an account</a>
+        </>}
+        {error && pairing?.paired && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </CardContent>
     </Card>
   </main>
