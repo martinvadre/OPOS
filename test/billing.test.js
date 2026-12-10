@@ -143,7 +143,7 @@ test('checkout uses the configured Stripe price and portal stays on Stripe hosts
   const price = await billing.fetchStripePrice({
     secretKey, priceId, fetchImpl: async (url) => {
       assert.equal(url, `https://api.stripe.com/v1/prices/${priceId}`);
-      return { ok: true, json: async () => ({ unit_amount: 39900, currency: 'thb', recurring: { interval: 'month', interval_count: 1, trial_period_days: 14 } }) };
+      return { ok: true, json: async () => ({ unit_amount: 39900, currency: 'thb', recurring: { interval: 'month', interval_count: 1, trial_period_days: 14 } }) }; // fixture amount, not a product price
     },
   });
   assert.deepEqual(price, { amount: 39900, currency: 'thb', interval: 'month', intervalCount: 1 });

@@ -40,12 +40,12 @@ No shop is exempt. There is no free or legacy plan. A shop that has not subscrib
 
 ## Stripe prices to create
 
-In Stripe test mode, create one product. Add two recurring Prices on that product:
+In Stripe test mode, create one product. Add two recurring Prices on that product. The amounts below are examples only. Final prices are set in Stripe, and OPOS displays whatever those Prices return.
 
-- Monthly: 339 THB every month. Put that Price id in `STRIPE_PRICE_ID`.
-- Yearly: 3,390 THB every year. Put that Price id in `STRIPE_PRICE_ID_YEARLY`. Leave it unset to offer monthly only.
+- Monthly, for example 339 THB every month. An alternative under consideration is 349 THB, about $9.99. Put that Price id in `STRIPE_PRICE_ID`.
+- Yearly, for example 3,390 THB every year. An alternative under consideration is 3,490 THB, about $99. Put that Price id in `STRIPE_PRICE_ID_YEARLY`. Leave it unset to offer monthly only.
 
-OPOS reads the amount, currency, and interval from Stripe. It does not store 339 or 3,390. If a shop should also be able to pay in USD, add USD as a currency option on the same Price (`currency_options`). Do not create a separate Price for USD.
+Neither pair is decided. OPOS reads the amount, currency, and interval from Stripe and does not store a price. If a shop should also be able to pay in USD, add USD as a currency option on the same Price (`currency_options`). Do not create a separate Price for USD.
 
 For now, put `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`, and `STRIPE_PRICE_ID_YEARLY` on Vercel Preview only. Do not set them on Production yet.
 
