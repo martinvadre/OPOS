@@ -5,6 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { pairingFailureMessage } from '@/pairing-failure'
 import { PairingQrScanner } from '@/pairing-qr-scanner'
 import { Select } from '@/components/ui/select'
 
@@ -23,13 +24,6 @@ type Shop = { name: string; nextBranchCode: string; branches: Branch[] }
 
 const pinPattern = '[0-9]{4}([0-9]{2})?'
 const pinLengthHint = '4 or 6 digits'
-const pairingRequestError = 'Couldn’t get a pairing code.'
-
-function pairingFailureMessage(cause: unknown) {
-  const message = cause instanceof Error ? cause.message : ''
-  if (!message || message === 'Failed to fetch' || message === 'Load failed' || message === 'NetworkError when attempting to fetch resource.' || message === 'Request failed') return pairingRequestError
-  return message
-}
 
 export function RegisterAccess({ request, onUnlock }: { request: Request; onUnlock: () => Promise<void> }) {
   const [pairing, setPairing] = useState<Pairing | null>(null)

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { translate } from '../src/language.ts'
+import { pairingFailureMessage } from '../src/pairing-failure.ts'
 
 test('Thai UI labels translate without changing customer product names', () => {
   assert.equal(translate('  Settings  '), '  ตั้งค่า  ')
@@ -29,4 +30,15 @@ test('pairing screen and legacy sign-in translate into Thai', () => {
   assert.equal(translate('Device linked.'), 'เชื่อมต่ออุปกรณ์แล้วครับ')
   assert.equal(translate('To create another store with the same email, use your existing store password.'), 'หากต้องการสร้างร้านที่สองด้วยอีเมลเดียวกัน ให้ใช้รหัสผ่านของร้านเดิมครับ')
   assert.equal(translate('4 or 6 digits'), '4 หรือ 6 หลัก')
+})
+
+test('a pairing 500 JSON error uses the translated pairing message in English and Thai', () => {
+  const payload = JSON.parse('{"error":"Server error"}')
+  const shown = pairingFailureMessage(new Error(payload.error))
+  assert.equal(shown, 'Couldn\u2019t get a pairing code.')
+  assert.equal(translate(shown), 'ขอรหัสเชื่อมต่อไม่สำเร็จครับ')
+  assert.notEqual(shown, 'Server error')
+  const limited = pairingFailureMessage(new Error('Too many pending pairings. Try again shortly.'))
+  assert.equal(limited, 'Too many pending pairings. Try again shortly.')
+  assert.equal(translate(limited), 'มีคำขอเชื่อมต่อมากเกินไป โปรดลองใหม่ในอีกสักครู่ครับ')
 })
