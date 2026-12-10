@@ -2,11 +2,11 @@
 
 ## Zero-cost operation
 
-- Payment processing and settlement fees are separate from the POS operating costs: the user accepts that payment providers may charge these fees. Keep the POS software and infrastructure free, disclose provider fees before integration, and do not enroll in paid plans or initiate charges without explicit authorization.
-- This project must cost the user no money to develop, deploy, or operate. This applies to hosting, databases, APIs, authentication, storage, bandwidth, scheduled jobs, integrations, and any other service.
+- Shops pay for OPOS with a subscription through Stripe. Stripe's payment processing fee and Stripe Billing percentage are accepted. Disclose those fees before a shop subscribes.
+- The POS software and its infrastructure must still cost Martin nothing to develop, deploy, or operate. This applies to hosting, databases, APIs, authentication, storage, bandwidth, scheduled jobs, and any other service. Do not start a paid plan for a third-party service or for infrastructure without Martin's approval.
 - Use free software, local tools, and free service plans within their free allowances. Do not rely on a time-limited trial or promotional credits for ongoing operation.
 - Before adding a service or changing infrastructure, verify its current pricing, free limits, and overage behavior. Do not assume an existing account or integration is free.
-- Do not start a paid subscription, upgrade a plan, enable paid features, or allow automatic paid overages. Prefer hard spending limits or configurations that stop at the free allowance.
+- Do not start a paid subscription, upgrade a plan, enable paid features, or allow automatic paid overages for hosting or other infrastructure. Prefer hard spending limits or configurations that stop at the free allowance. The shop subscription in Stripe is the exception Martin approved.
 - If a requested feature or expected usage could incur a charge, explain the cost and its trigger to the user before taking the step that creates that cost. Provide a practical zero-cost alternative and use it by default when it meets the request.
 - If the request cannot be completed for free, explain the limitation and offer the closest free solution. Do not incur a charge without the user's explicit approval of that specific exception.
 - For free tiers with usage limits, disclose relevant limits and what happens when they are reached. Do not promise unlimited free operation.

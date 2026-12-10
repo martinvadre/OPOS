@@ -30,4 +30,41 @@ OPOS releases start at `1.0.0`. Increment the middle number for a larger feature
 
 Open `/owner` to manage shop access, issue OPOS discount codes, and review shop activity. The console has its own sign-in. Set `OPOS_OWNER_KEY` to a random 64-character lowercase hex key in the production environment before enabling access. Generate one with `openssl rand -hex 32` and save it privately. Rotating the key expires existing console sessions. On the loopback preview, the owner access key is `1234`.
 
-Shops redeem codes in **Settings → OPOS offers**. OPOS records the redeemed offer once per shop per code. Codes cover OPOS offers and are independent of checkout promotions. There is currently no OPOS subscription billing. Shop activity records a count and last recorded time for supported actions.
+Shops redeem codes in **Settings → OPOS offers**. OPOS records the redeemed offer once per shop per code. Codes cover OPOS offers and are independent of checkout promotions. Shop activity records a count and last recorded time for supported actions.
+
+## Subscription billing
+
+OPOS can charge each shop a recurring subscription through Stripe Checkout. Stripe is optional. When `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, or `STRIPE_PRICE_ID` is unset or not in the expected format, billing stays off and every shop keeps working as before. A value that is present but malformed is logged at startup. Each secret or price id needs at least 8 letters or digits after `sk_test_`, `sk_live_`, or `whsec_`, and at least 3 after `price_`. Dummy test values have to meet that length.
+
+No shop is exempt. There is no free or legacy plan. A shop that has not subscribed sees the normal subscribe state. With enforcement left off, nothing is locked.
+
+## Stripe prices to create
+
+In Stripe test mode, create one product. Add two recurring Prices on that product. These are the decided prices. The amounts live in Stripe, and OPOS displays whatever those Prices return.
+
+- Monthly: 299 THB every month, with a USD currency option of $7.99 on the same Price. Put that Price id in `STRIPE_PRICE_ID`.
+- Yearly: 2,990 THB every year, with a USD currency option of $79 on the same Price. Put that Price id in `STRIPE_PRICE_ID_YEARLY`. Leave it unset to offer monthly only.
+
+OPOS reads the amount, currency, and interval from Stripe, including each Price's `currency_options`, and does not store a price. Add the USD amount as a currency option on that same Price. Do not create a separate Price for USD. When a Price has more than one currency, the billing page lets the shop owner choose THB or USD, and Checkout opens in the chosen currency.
+
+For now, put `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`, and `STRIPE_PRICE_ID_YEARLY` on Vercel Preview only. Do not set them on Production yet.
+
+`OPOS_BILLING_ENFORCE` must stay unset for now. Setting it to `1` would refuse new sales for `unpaid` and `canceled` subscriptions. That stays off.
+
+`OPOS_BILLING_TRIAL_DAYS` stays unset, which means no trial. A positive number is sent to Checkout as `subscription_data.trial_period_days`. Trial wording is hidden when this is unset or `0`.
+
+The signed webhook is `POST /api/billing/webhook`. To sign a local payload without the Stripe npm package, write the JSON to a file and run:
+
+```
+STRIPE_WEBHOOK_SECRET=whsec_... node scripts/stripe-sign.js < event.json
+```
+
+The script prints a `Stripe-Signature` header (`t=...,v1=...`) using HMAC-SHA256 over `timestamp.payload`. Send that header with the same raw JSON body.
+
+`npm test` does not need a prior build. Run `npm run build` when you want to check the UI bundle.
+
+Stripe pay-as-you-go Billing has no monthly fee. Stripe charges its payment processing fee plus 0.7% of subscription volume on each paid invoice. Card rates depend on the country and are listed at [stripe.com/pricing](https://stripe.com/pricing). Do not enable Stripe's monthly Billing contract or a custom portal domain. OPOS discount codes are not Stripe coupons. Shop owners can enter a Stripe promotion code on Checkout when one exists in the Stripe Dashboard.
+
+Use Stripe test mode until real charges are intended. Live keys (`sk_live_...`) charge real cards. See `.env.example` for the variable names.
+
+Local preview and `node server.js` load `.env.local` from the project root when that file exists. It is gitignored. Existing environment variables win over the file. Copy `.env.example` to `.env.local`, add the Stripe test values, then restart `npm run preview:local`. The local webhook URL is `http://127.0.0.1:3000/api/billing/webhook`.

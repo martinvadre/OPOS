@@ -9,9 +9,12 @@ node_modules/
 dist/
 .vercel
 .env*
+!.env.example
+.env.local
 .DS_Store
 
 .opos-preview/
+.claude/
 
 opos-registers.json*
 

@@ -1,4 +1,5 @@
 const { accountPageSize, redeemCode } = require('./platform');
+const { billingConfig } = require('./billing');
 
 function platformPostgres(pool) {
   let storage;
@@ -27,13 +28,22 @@ function platformPostgres(pool) {
       const { rows } = await pool.query(
         `SELECT c.id, c.username, COALESCE(to_jsonb(c)->>'email', '') AS email,
                 COALESCE(s.payload->>'shopName', '') AS name, COALESCE(s.payload->'platformSuspended' = 'true', false) AS suspended,
+                CASE
+                  WHEN COALESCE(s.payload->'billing'->>'status', 'none') = 'incomplete' THEN 'incomplete'
+                  WHEN COALESCE(s.payload->'billing'->>'status', 'none') IN ('trialing', 'active') AND s.payload->'billing'->>'cancelAtPeriodEnd' = 'true' THEN 'ending'
+                  WHEN s.payload->'billing'->>'status' = 'trialing' THEN 'trial'
+                  WHEN s.payload->'billing'->>'status' = 'active' THEN 'active'
+                  WHEN s.payload->'billing'->>'status' IN ('past_due', 'unpaid') THEN 'past_due'
+                  WHEN s.payload->'billing'->>'status' = 'canceled' THEN 'expired'
+                  ELSE 'none'
+                END AS subscription,
                 COALESCE(s.payload->'platformActivity', '{}') AS activity
          FROM pos_credentials c JOIN pos_state s ON s.id = c.id
          WHERE c.username ILIKE $1 OR to_jsonb(c)->>'email' ILIKE $1 OR s.payload->>'shopName' ILIKE $1 OR c.id::text = $2
          ORDER BY c.id DESC LIMIT $3 OFFSET $4`,
         [pattern, term, accountPageSize + 1, page * accountPageSize]
       );
-      return { accounts: rows.slice(0, accountPageSize), hasNext: rows.length > accountPageSize };
+      return { accounts: rows.slice(0, accountPageSize), hasNext: rows.length > accountPageSize, billingEnabled: billingConfig().enabled };
     },
     async suspend(id, suspended) {
       if (id > 2147483647) return false;

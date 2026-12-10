@@ -9,11 +9,11 @@ test('add-ons, promotions, hidden products, and sales persist without double cou
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pos-test-'));
   const port = 31000 + Math.floor(Math.random() * 20000);
   const cwd = path.join(__dirname, '..');
-  const setup = spawn(process.execPath, ['server.js', '--set-password'], { cwd, env: { ...process.env, POS_DATA_DIR: dir }, stdio: ['pipe', 'ignore', 'inherit'] });
+  const setup = spawn(process.execPath, ['server.js', '--set-password'], { cwd, env: { ...process.env, POS_DATA_DIR: dir, OPOS_ENV_FILE: '0' }, stdio: ['pipe', 'ignore', 'inherit'] });
   setup.stdin.end('test-password-123');
   await new Promise((resolve, reject) => setup.on('exit', code => code === 0 ? resolve() : reject(new Error('Password setup failed'))));
   fs.writeFileSync(path.join(dir, 'promptpay-id.txt'), '0123456789\n', { mode: 0o600 });
-  let child = spawn(process.execPath, ['server.js'], { cwd, env: { ...process.env, POS_DATA_DIR: dir, PORT: String(port) }, stdio: 'ignore' });
+  let child = spawn(process.execPath, ['server.js'], { cwd, env: { ...process.env, POS_DATA_DIR: dir, PORT: String(port), OPOS_ENV_FILE: '0' }, stdio: 'ignore' });
   const base = `http://127.0.0.1:${port}`;
   try {
     for (let i = 0; i < 100; i++) {
@@ -36,7 +36,7 @@ test('add-ons, promotions, hidden products, and sales persist without double cou
     assert.equal((await call('session')).status, 200);
     assert.equal((await call('settings')).data.username, 'admin');
     await new Promise(resolve => { child.once('exit', resolve); child.kill(); });
-    child = spawn(process.execPath, ['server.js'], { cwd, env: { ...process.env, POS_DATA_DIR: dir, PORT: String(port) }, stdio: 'ignore' });
+    child = spawn(process.execPath, ['server.js'], { cwd, env: { ...process.env, POS_DATA_DIR: dir, PORT: String(port), OPOS_ENV_FILE: '0' }, stdio: 'ignore' });
     for (let i = 0; i < 100; i++) {
       try { await fetch(base); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
     }
@@ -270,7 +270,9 @@ test('add-ons, promotions, hidden products, and sales persist without double cou
     assert.deepEqual(edited.data.lastPurchase, packed.data.lastPurchase);
     assert.equal((await call(`stock/${packed.data.id}`, 'PATCH', { name: 'Milk cartons', unit: 'ml', quantity: 800, expectedQuantity: 1000 })).status, 409);
     assert.equal((await call(`stock/${milk.data.id}`, 'PATCH', { name: 'Condensed milk', unit: 'g' })).status, 409);
-    assert.equal((await fetch(base + '/admin')).status, 200);
+    const adminPage = await fetch(base + '/admin', { redirect: 'manual' });
+    assert.equal(adminPage.status, 307);
+    assert.equal(adminPage.headers.get('location'), '/manage');
 
     assert.equal((await call(`stock/${packed.data.id}/restock`, 'POST', { packSize: 500, packCount: 1.5, cost: 0 })).status, 400);
     assert.equal((await call(`stock/${milk.data.id}`, 'DELETE')).status, 200);
