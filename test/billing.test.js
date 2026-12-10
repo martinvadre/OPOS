@@ -142,11 +142,11 @@ test('checkout uses the configured Stripe price and portal stays on Stripe hosts
   assert.equal(disabled.status, 503);
   const price = await billing.fetchStripePrice({
     secretKey, priceId, fetchImpl: async (url) => {
-      assert.equal(url, `https://api.stripe.com/v1/prices/${priceId}`);
+      assert.equal(url, `https://api.stripe.com/v1/prices/${priceId}?expand[]=currency_options`);
       return { ok: true, json: async () => ({ unit_amount: 39900, currency: 'thb', recurring: { interval: 'month', interval_count: 1, trial_period_days: 14 } }) }; // fixture amount, not a product price
     },
   });
-  assert.deepEqual(price, { amount: 39900, currency: 'thb', interval: 'month', intervalCount: 1 });
+  assert.deepEqual(price, { amount: 39900, currency: 'thb', interval: 'month', intervalCount: 1, currencies: [{ currency: 'thb', amount: 39900 }] });
   const missing = await billing.priceResponse({ env: {} });
   assert.equal(missing.status, 404);
   const yearlyEnv = { ...stripeEnv, STRIPE_PRICE_ID_YEARLY: 'price_yearfixture', OPOS_BILLING_TRIAL_DAYS: '14' };
@@ -163,7 +163,7 @@ test('checkout uses the configured Stripe price and portal stays on Stripe hosts
     env: yearlyEnv,
     fetchImpl: async (url) => {
       urls.push(url);
-      const yearly = String(url).endsWith('price_yearfixture');
+      const yearly = String(url).includes('price_yearfixture');
       return { ok: true, json: async () => ({ unit_amount: yearly ? 1000 : 100, currency: 'thb', recurring: { interval: yearly ? 'year' : 'month', interval_count: 1 } }) };
     },
   });
@@ -184,6 +184,69 @@ test('checkout uses the configured Stripe price and portal stays on Stripe hosts
   assert.equal((await billing.checkoutResponse({ billing: {}, accountId: 7, origin: 'https://shop.example', interval: 'year', env: stripeEnv, fetchImpl })).status, 400);
   assert.equal(billing.billingSetupNotes({}).length, 0);
   assert.match(billing.billingSetupNotes({ STRIPE_SECRET_KEY: 'sk_test_short' }).join(' '), /at least 8/);
+  assert.equal(billing.billingConfig({ ...stripeEnv, OPOS_BILLING_TRIAL_DAYS: 'soon' }).trialDays, 0);
+  assert.match(billing.billingSetupNotes({ OPOS_BILLING_TRIAL_DAYS: 'soon' }).join(' '), /whole number from 0 to 730/);
+  assert.equal(billing.billingSetupNotes({ ...stripeEnv, OPOS_BILLING_TRIAL_DAYS: '14' }).some(note => note.includes('TRIAL')), false);
+});
+
+test('currency options are parsed and checkout rejects any other currency', async () => {
+  // Fixture amounts stand in for a Stripe Price. They are not hard-coded product prices.
+  const fixturePrice = {
+    unit_amount: 29900, currency: 'thb',
+    currency_options: { usd: { unit_amount: 799 }, eur: { unit_amount: '799' }, USD: { unit_amount: 799 } },
+    recurring: { interval: 'month', interval_count: 1 },
+  };
+  const parsed = await billing.fetchStripePrice({
+    secretKey, priceId, fetchImpl: async () => ({ ok: true, json: async () => fixturePrice }),
+  });
+  assert.deepEqual(parsed.currencies, [{ currency: 'thb', amount: 29900 }, { currency: 'usd', amount: 799 }]);
+  const monthly = { amount: 29900, currency: 'thb', currencies: parsed.currencies };
+  const yearly = { amount: 299000, currency: 'thb', currencies: [{ currency: 'thb', amount: 299000 }, { currency: 'usd', amount: 7900 }] };
+  assert.equal(billing.yearlySavings(monthly, yearly, 'thb'), 59800);
+  assert.equal(billing.yearlySavings(monthly, yearly, 'usd'), 1688);
+  assert.equal(billing.yearlySavings(monthly, yearly, 'eur'), null);
+  let sessionCurrency = '';
+  const accepted = await billing.checkoutResponse({
+    billing: {}, accountId: 7, origin: 'https://shop.example', currency: 'usd', env: stripeEnv,
+    fetchImpl: async (url, options) => {
+      if (String(url).includes('/v1/prices/')) return { ok: true, json: async () => fixturePrice };
+      sessionCurrency = new URLSearchParams(String(options.body)).get('currency');
+      return { ok: true, json: async () => ({ url: 'https://checkout.stripe.com/c/pay/cs_currency' }) };
+    },
+  });
+  assert.equal(accepted.status, 200);
+  assert.equal(sessionCurrency, 'usd');
+  const rejected = await billing.checkoutResponse({
+    billing: {}, accountId: 7, origin: 'https://shop.example', currency: 'eur', env: stripeEnv,
+    fetchImpl: async (url) => {
+      if (String(url).includes('/v1/prices/')) return { ok: true, json: async () => fixturePrice };
+      throw new Error('checkout should not be created');
+    },
+  });
+  assert.equal(rejected.status, 400);
+  assert.equal(rejected.body.error, 'Choose a supported currency');
+  assert.equal((await billing.checkoutResponse({ billing: {}, accountId: 7, origin: 'https://shop.example', currency: 'USD', env: stripeEnv, fetchImpl: async () => { throw new Error('unused'); } })).status, 400);
+  const stored = billing.reduceBilling({}, subscriptionEvent('active', { currency: 'usd' }));
+  assert.equal(stored.billing.currency, 'usd');
+  assert.equal(billing.billingView(stored.billing, stripeEnv).currency, 'usd');
+});
+
+test('a trial length that is not a whole number is logged once and stays off', async () => {
+  const child = spawn(process.execPath, ['-e', `
+    const billing = require(${JSON.stringify(path.join(__dirname, '..', 'billing.js'))});
+    billing.warnBillingConfig({ OPOS_BILLING_TRIAL_DAYS: 'soon' });
+    billing.warnBillingConfig({ OPOS_BILLING_TRIAL_DAYS: 'later' });
+    console.log(String(billing.billingConfig({ STRIPE_SECRET_KEY: ${JSON.stringify(secretKey)}, STRIPE_WEBHOOK_SECRET: ${JSON.stringify(webhookSecret)}, STRIPE_PRICE_ID: ${JSON.stringify(priceId)}, OPOS_BILLING_TRIAL_DAYS: 'soon' }).trialDays));
+  `], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let output = '';
+  let errors = '';
+  child.stdout.on('data', chunk => { output += chunk; });
+  child.stderr.on('data', chunk => { errors += chunk; });
+  const code = await new Promise(resolve => child.on('exit', resolve));
+  assert.equal(code, 0);
+  assert.equal(output.trim(), '0');
+  assert.match(errors, /OPOS_BILLING_TRIAL_DAYS must be a whole number/);
+  assert.equal(errors.split('OPOS_BILLING_TRIAL_DAYS').length - 1, 1);
 });
 
 test('webhook updates the matching shop and ignores a bad signature', async () => {

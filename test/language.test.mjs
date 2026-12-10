@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { translate } from '../src/language.ts'
+import { currencyCodes, formatStripeAmount, formatStripePrice } from '../src/billing-money.ts'
 
 test('Thai UI labels translate without changing customer product names', () => {
   assert.equal(translate('  Settings  '), '  ตั้งค่า  ')
@@ -8,8 +9,8 @@ test('Thai UI labels translate without changing customer product names', () => {
   assert.equal(translate('Thai tea'), 'Thai tea')
   const trialDate = new Date(2026, 11, 24).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' })
   assert.equal(
-    translate("Your free trial ends on 24 Dec 2026. After that it's ฿400.00 / month."),
-    `ช่วงทดลองใช้ฟรีสิ้นสุดวันที่ ${trialDate} หลังจากนั้นเดือนละ ฿400.00 ครับ`,
+    translate("Your free trial ends on 24 Dec 2026. After that it's ฿299 / month."),
+    `ช่วงทดลองใช้ฟรีสิ้นสุดวันที่ ${trialDate} หลังจากนั้นเดือนละ ฿299 ครับ`,
   )
   const renewDate = new Date(2027, 0, 10).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' })
   assert.equal(translate('Renews on 10 Jan 2027'), `ต่ออายุวันที่ ${renewDate}`)
@@ -18,9 +19,20 @@ test('Thai UI labels translate without changing customer product names', () => {
     translate('Your plan ends in 3 days (10 Jan 2027). Resume it to keep your plan.'),
     `แพ็กเกจจะสิ้นสุดใน 3 วัน (${renewDate}) ใช้แพ็กเกจต่อเพื่อไม่ให้หยุดชะงักครับ`,
   )
-  assert.equal(translate('OPOS Monthly · ฿400.00 / month'), 'OPOS รายเดือน · ฿400.00 / เดือน')
-  assert.equal(translate('OPOS · ฿400.00 / year'), 'OPOS · ฿400.00 / ปี')
-  assert.equal(translate('Save ฿678.00 a year'), 'ประหยัด ฿678.00 ต่อปี')
+  assert.equal(translate('OPOS Monthly · ฿299 / month'), 'OPOS รายเดือน · ฿299 / เดือน')
+  assert.equal(translate('OPOS · ฿2,990 / year'), 'OPOS · ฿2,990 / ปี')
+  assert.equal(translate('Save ฿598 a year'), 'ประหยัด ฿598 ต่อปี')
+  assert.equal(formatStripeAmount(59800, 'thb'), '฿598')
+  assert.equal(formatStripeAmount(59850, 'thb'), '฿598.50')
+  assert.equal(formatStripeAmount(1688, 'usd'), '$16.88')
+  assert.equal(formatStripePrice({ amount: 29900, currency: 'thb', interval: 'month', intervalCount: 1 }), '฿299 / month')
+  assert.equal(formatStripePrice({ amount: 299000, currency: 'thb', interval: 'year', intervalCount: 1 }), '฿2,990 / year')
+  assert.deepEqual(currencyCodes({ amount: 29900, currency: 'thb', interval: 'month', intervalCount: 1 }), ['thb'])
+  assert.deepEqual(currencyCodes({ amount: 29900, currency: 'thb', interval: 'month', intervalCount: 1, currencies: [{ currency: 'thb', amount: 29900 }, { currency: 'usd', amount: 799 }] }), ['thb', 'usd'])
+  assert.equal(translate('Save ฿598.50 a year'), 'ประหยัด ฿598.50 ต่อปี')
+  assert.equal(translate('Save $16.88 a year'), 'ประหยัด $16.88 ต่อปี')
+  assert.equal(translate('THB'), 'บาท')
+  assert.equal(translate('USD'), 'ดอลลาร์สหรัฐ')
   assert.equal(translate('Monthly'), 'รายเดือน')
   assert.equal(translate('Yearly'), 'รายปี')
   assert.equal(translate('Your free trial ends in 3 days (10 Jan 2027).'), `ช่วงทดลองใช้ฟรีจะสิ้นสุดใน 3 วัน (${renewDate})`)

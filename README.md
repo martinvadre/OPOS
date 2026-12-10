@@ -45,7 +45,7 @@ In Stripe test mode, create one product. Add two recurring Prices on that produc
 - Monthly: 299 THB every month, with a USD currency option of $7.99 on the same Price. Put that Price id in `STRIPE_PRICE_ID`.
 - Yearly: 2,990 THB every year, with a USD currency option of $79 on the same Price. Put that Price id in `STRIPE_PRICE_ID_YEARLY`. Leave it unset to offer monthly only.
 
-OPOS reads the amount, currency, and interval from Stripe and does not store a price. Add the USD amount as a currency option on each Price (`currency_options`). Do not create a separate Price for USD.
+OPOS reads the amount, currency, and interval from Stripe, including each Price's `currency_options`, and does not store a price. Add the USD amount as a currency option on that same Price. Do not create a separate Price for USD. When a Price has more than one currency, the billing page lets the shop owner choose THB or USD, and Checkout opens in the chosen currency.
 
 For now, put `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`, and `STRIPE_PRICE_ID_YEARLY` on Vercel Preview only. Do not set them on Production yet.
 

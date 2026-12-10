@@ -403,7 +403,7 @@ async function handler(req, res) {
       return send(res, result.status, result.body);
     }
     if (!register && route === 'billing/checkout' && req.method === 'POST') {
-      const result = await checkoutResponse({ billing: shop.billing, accountId, email: credentials(accountId).email, origin: requestOrigin(req, secure), interval: requestBody?.interval });
+      const result = await checkoutResponse({ billing: shop.billing, accountId, email: credentials(accountId).email, origin: requestOrigin(req, secure), interval: requestBody?.interval, currency: requestBody?.currency });
       return send(res, result.status, result.body);
     }
     if (!register && route === 'billing/portal' && req.method === 'POST') {

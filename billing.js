@@ -13,6 +13,13 @@ function configuredTrialDays(env) {
   return days > 0 && days <= 730 ? days : 0;
 }
 
+function trialDaysNote(env) {
+  const raw = env.OPOS_BILLING_TRIAL_DAYS;
+  if (raw == null || raw === '') return '';
+  if (raw === '0' || configuredTrialDays({ OPOS_BILLING_TRIAL_DAYS: raw }) > 0) return '';
+  return 'OPOS_BILLING_TRIAL_DAYS must be a whole number from 0 to 730. The trial stays off.';
+}
+
 function billingConfig(env = process.env) {
   const secretKey = typeof env.STRIPE_SECRET_KEY === 'string' ? env.STRIPE_SECRET_KEY : '';
   const webhookSecret = typeof env.STRIPE_WEBHOOK_SECRET === 'string' ? env.STRIPE_WEBHOOK_SECRET : '';
@@ -37,7 +44,8 @@ function billingSetupNotes(env = process.env) {
   const webhookSecret = typeof env.STRIPE_WEBHOOK_SECRET === 'string' ? env.STRIPE_WEBHOOK_SECRET : '';
   const priceId = typeof env.STRIPE_PRICE_ID === 'string' ? env.STRIPE_PRICE_ID : '';
   const yearlyPriceId = typeof env.STRIPE_PRICE_ID_YEARLY === 'string' ? env.STRIPE_PRICE_ID_YEARLY : '';
-  if (!secretKey && !webhookSecret && !priceId && !yearlyPriceId) return [];
+  const trialNote = trialDaysNote(env);
+  if (!secretKey && !webhookSecret && !priceId && !yearlyPriceId) return trialNote ? [trialNote] : [];
   const notes = [];
   if (!secretKey) notes.push('STRIPE_SECRET_KEY is missing.');
   else if (!/^sk_(test|live)_[A-Za-z0-9]{8,}$/.test(secretKey)) notes.push('STRIPE_SECRET_KEY must start with sk_test_ or sk_live_ and have at least 8 letters or digits after that prefix.');
@@ -46,6 +54,7 @@ function billingSetupNotes(env = process.env) {
   if (!priceId) notes.push('STRIPE_PRICE_ID is missing. It is the monthly Price id.');
   else if (!pricePattern.test(priceId)) notes.push('STRIPE_PRICE_ID must start with price_ and have at least 3 letters or digits after that prefix.');
   if (yearlyPriceId && !pricePattern.test(yearlyPriceId)) notes.push('STRIPE_PRICE_ID_YEARLY must start with price_ and have at least 3 letters or digits after that prefix. The yearly choice stays hidden.');
+  if (trialNote) notes.push(trialNote);
   return notes;
 }
 
@@ -84,10 +93,22 @@ function subscriptionPlan(record, env) {
   return null;
 }
 
-function yearlySavings(monthly, yearly) {
-  if (!monthly || !yearly || monthly.currency !== yearly.currency) return null;
-  if (!Number.isInteger(monthly.amount) || !Number.isInteger(yearly.amount)) return null;
-  const saved = monthly.amount * 12 - yearly.amount;
+function amountForCurrency(price, currency) {
+  if (!price || typeof currency !== 'string') return null;
+  if (Array.isArray(price.currencies)) {
+    const match = price.currencies.find(item => item && item.currency === currency && Number.isInteger(item.amount));
+    if (match) return match.amount;
+  }
+  if (price.currency === currency && Number.isInteger(price.amount)) return price.amount;
+  return null;
+}
+
+function yearlySavings(monthly, yearly, currency) {
+  const code = currency || monthly?.currency;
+  const monthAmount = amountForCurrency(monthly, code);
+  const yearAmount = amountForCurrency(yearly, code);
+  if (!Number.isInteger(monthAmount) || !Number.isInteger(yearAmount)) return null;
+  const saved = monthAmount * 12 - yearAmount;
   return saved > 0 ? saved : null;
 }
 
@@ -114,13 +135,14 @@ function billingView(record, env = process.env, now = Date.now()) {
   const config = billingConfig(env);
   const ui = billingUi(record, now);
   if (!config.enabled) {
-    return { enabled: false, enforce: false, state: 'none', status: 'none', plan: null, manage: false, cancelAtPeriodEnd: false, currentPeriodEnd: null, trialEnd: null, daysLeft: null, locked: false };
+    return { enabled: false, enforce: false, state: 'none', status: 'none', plan: null, currency: null, manage: false, cancelAtPeriodEnd: false, currentPeriodEnd: null, trialEnd: null, daysLeft: null, locked: false };
   }
   return {
     enabled: true,
     enforce: config.enforce,
     ...ui,
     plan: subscriptionPlan(record, env),
+    currency: typeof record?.currency === 'string' && /^[a-z]{3}$/.test(record.currency) ? record.currency : null,
     locked: config.enforce && (ui.status === 'unpaid' || ui.status === 'canceled'),
   };
 }
@@ -217,7 +239,7 @@ function mapStatus(status) {
 
 function blankBilling() {
   return {
-    status: 'none', customerId: null, subscriptionId: null, priceId: null, interval: null,
+    status: 'none', customerId: null, subscriptionId: null, priceId: null, interval: null, currency: null,
     currentPeriodEnd: null, trialEnd: null, cancelAtPeriodEnd: false, subscriptionEventCreated: null,
   };
 }
@@ -230,6 +252,7 @@ function normalizeBilling(record) {
   billing.subscriptionId = stripeId(record.subscriptionId, 'sub_');
   billing.priceId = stripeId(record.priceId, 'price_');
   billing.interval = record.interval === 'month' || record.interval === 'year' ? record.interval : null;
+  billing.currency = typeof record.currency === 'string' && /^[a-z]{3}$/.test(record.currency) ? record.currency : null;
   billing.currentPeriodEnd = Number.isInteger(record.currentPeriodEnd) ? record.currentPeriodEnd : null;
   billing.trialEnd = Number.isInteger(record.trialEnd) ? record.trialEnd : null;
   billing.cancelAtPeriodEnd = record.cancelAtPeriodEnd === true;
@@ -282,6 +305,7 @@ function reduceBilling(shop, event) {
       subscriptionId: stripeId(subscription.id, 'sub_') || billing.subscriptionId,
       priceId: stripeId(subscription.items?.data?.[0]?.price?.id, 'price_') || billing.priceId,
       interval: ['month', 'year'].includes(subscription.items?.data?.[0]?.price?.recurring?.interval) ? subscription.items.data[0].price.recurring.interval : billing.interval,
+      currency: typeof subscription.currency === 'string' && /^[a-z]{3}$/.test(subscription.currency) ? subscription.currency : billing.currency,
       currentPeriodEnd: Number.isInteger(period) ? period : null,
       trialEnd: Number.isInteger(subscription.trial_end) ? subscription.trial_end : null,
       cancelAtPeriodEnd: subscription.cancel_at_period_end === true,
@@ -361,11 +385,12 @@ function usableEmail(email) {
   return typeof email === 'string' && email.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? email : '';
 }
 
-async function createCheckoutSession({ secretKey, priceId, accountId, customerId, email, successUrl, cancelUrl, trialDays = 0, fetchImpl }) {
+async function createCheckoutSession({ secretKey, priceId, accountId, customerId, email, successUrl, cancelUrl, trialDays = 0, currency = '', fetchImpl }) {
   const params = new URLSearchParams();
   params.set('mode', 'subscription');
   params.set('line_items[0][price]', priceId);
   params.set('line_items[0][quantity]', '1');
+  if (currency) params.set('currency', currency);
   params.set('success_url', successUrl);
   params.set('cancel_url', cancelUrl);
   params.set('client_reference_id', String(accountId));
@@ -386,21 +411,35 @@ async function createPortalSession({ secretKey, customerId, returnUrl, fetchImpl
   return stripePost(secretKey, '/v1/billing_portal/sessions', params, fetchImpl);
 }
 
-async function checkoutResponse({ billing, accountId, email, origin, interval, env = process.env, fetchImpl }) {
+function requestedCurrency(currency) {
+  if (currency == null || currency === '') return '';
+  return typeof currency === 'string' && /^[a-z]{3}$/.test(currency) ? currency : null;
+}
+
+async function checkoutResponse({ billing, accountId, email, origin, interval, currency, env = process.env, fetchImpl }) {
   const config = billingConfig(env);
   if (!config.enabled) return { status: 503, body: { error: 'Billing is not configured' } };
   if (!origin) return { status: 400, body: { error: 'Invalid host' } };
   const choice = interval == null || interval === 'month' ? 'month' : interval;
   if (choice !== 'month' && choice !== 'year') return { status: 400, body: { error: 'Choose a monthly or yearly plan' } };
   if (choice === 'year' && !config.yearlyPriceId) return { status: 400, body: { error: 'Yearly billing is not available' } };
+  const requested = requestedCurrency(currency);
+  if (requested == null) return { status: 400, body: { error: 'Choose a supported currency' } };
   const view = billingView(billing, env);
   if (view.state === 'active' || view.state === 'trial' || view.state === 'ending' || view.state === 'past_due') {
     return { status: 409, body: { error: 'Manage the current subscription instead' } };
   }
+  const priceId = choice === 'year' ? config.yearlyPriceId : config.priceId;
   try {
+    let checkoutCurrency = '';
+    if (requested) {
+      const price = await fetchStripePrice({ secretKey: config.secretKey, priceId, fetchImpl });
+      if (!price.currencies.some(item => item.currency === requested)) return { status: 400, body: { error: 'Choose a supported currency' } };
+      checkoutCurrency = requested;
+    }
     const session = await createCheckoutSession({
-      secretKey: config.secretKey, priceId: choice === 'year' ? config.yearlyPriceId : config.priceId, accountId, customerId: billing?.customerId, email,
-      successUrl: `${origin}/manage?billing=success`, cancelUrl: `${origin}/manage?billing=cancelled`, trialDays: config.trialDays, fetchImpl,
+      secretKey: config.secretKey, priceId, accountId, customerId: billing?.customerId, email,
+      successUrl: `${origin}/manage?billing=success`, cancelUrl: `${origin}/manage?billing=cancelled`, trialDays: config.trialDays, currency: checkoutCurrency, fetchImpl,
     });
     return { status: 200, body: session };
   } catch {
@@ -423,20 +462,39 @@ async function portalResponse({ billing, origin, env = process.env, fetchImpl })
   }
 }
 
+function currencyAmount(amount) {
+  return Number.isInteger(amount) && amount >= 0 && amount <= 100000000 ? amount : null;
+}
+
+function currencyOptions(price) {
+  const amounts = [{ currency: price.currency, amount: price.unit_amount }];
+  const options = price.currency_options;
+  if (!options || typeof options !== 'object' || Array.isArray(options)) return amounts;
+  const extras = [];
+  for (const [code, option] of Object.entries(options)) {
+    if (code === price.currency || !/^[a-z]{3}$/.test(code)) continue;
+    const amount = currencyAmount(option?.unit_amount);
+    if (amount == null) continue;
+    extras.push({ currency: code, amount });
+  }
+  extras.sort((left, right) => left.currency.localeCompare(right.currency));
+  return amounts.concat(extras);
+}
+
 async function fetchStripePrice({ secretKey, priceId, fetchImpl = globalThis.fetch }) {
-  const response = await fetchImpl(`https://api.stripe.com/v1/prices/${encodeURIComponent(priceId)}`, {
+  const response = await fetchImpl(`https://api.stripe.com/v1/prices/${encodeURIComponent(priceId)}?expand[]=currency_options`, {
     headers: { Authorization: `Bearer ${secretKey}` },
     signal: AbortSignal.timeout(10000),
   });
   if (!response.ok) throw new Error('Stripe request failed');
   const price = await response.json();
   const interval = price?.recurring?.interval;
-  if (!Number.isInteger(price?.unit_amount) || price.unit_amount < 0 || price.unit_amount > 100000000) throw new Error('Stripe request failed');
+  if (currencyAmount(price?.unit_amount) == null) throw new Error('Stripe request failed');
   if (typeof price.currency !== 'string' || !/^[a-z]{3}$/.test(price.currency)) throw new Error('Stripe request failed');
   if (!['day', 'week', 'month', 'year'].includes(interval)) throw new Error('Stripe request failed');
   const intervalCount = price.recurring.interval_count;
   if (!Number.isInteger(intervalCount) || intervalCount < 1 || intervalCount > 36) throw new Error('Stripe request failed');
-  return { amount: price.unit_amount, currency: price.currency, interval, intervalCount };
+  return { amount: price.unit_amount, currency: price.currency, interval, intervalCount, currencies: currencyOptions(price) };
 }
 
 async function priceResponse({ env = process.env, fetchImpl } = {}) {

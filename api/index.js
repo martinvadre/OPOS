@@ -443,7 +443,7 @@ module.exports = async function handler(req, res) {
       const { rows } = await pool.query('SELECT c.email, s.payload FROM pos_credentials c JOIN pos_state s ON s.id = c.id WHERE c.id = $1', [accountId]);
       if (!rows.length) return send(res, 404, { error: 'Shop not found' });
       const input = await readBody();
-      const result = await checkoutResponse({ billing: rows[0].payload.billing, accountId, email: rows[0].email, origin: requestOrigin(req, true), interval: input?.interval });
+      const result = await checkoutResponse({ billing: rows[0].payload.billing, accountId, email: rows[0].email, origin: requestOrigin(req, true), interval: input?.interval, currency: input?.currency });
       return send(res, result.status, result.body);
     }
     if (!register && route === 'billing/portal' && req.method === 'POST') {

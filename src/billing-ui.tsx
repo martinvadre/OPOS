@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, CircleAlert, CircleCheck, CircleX, Loader2, Lock, X } from 'lucide-react'
+import { amountForCurrency, currencyCodes, formatStripeAmount, formatStripePrice, priceInCurrency } from './billing-money'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
@@ -17,35 +18,27 @@ export type ShopBilling = {
   daysLeft: number | null
   locked: boolean
   plan: PlanInterval | null
+  currency: string | null
 }
 export type StripePrice = {
   amount: number
   currency: string
   interval: 'day' | 'week' | 'month' | 'year'
   intervalCount: number
+  currencies?: { currency: string; amount: number }[]
 }
 export type PriceCatalog = { monthly: StripePrice; yearly: StripePrice | null; trialDays: number }
 export type PlanInterval = 'month' | 'year'
 type Request = <T>(route: string, method?: string, payload?: unknown) => Promise<T>
 type OpenKind = 'checkout' | 'portal'
 
-const zeroDecimal = new Set(['bif', 'clp', 'djf', 'gnf', 'jpy', 'kmf', 'krw', 'mga', 'pyg', 'rwf', 'ugx', 'vnd', 'vuv', 'xaf', 'xof', 'xpf'])
+export { formatStripeAmount, formatStripePrice }
 
-export function formatStripeAmount(amount: number, currency: string) {
-  const major = zeroDecimal.has(currency) ? amount : amount / 100
-  return new Intl.NumberFormat('en-GB', {
-    style: 'currency', currency: currency.toUpperCase(), currencyDisplay: 'narrowSymbol',
-  }).format(major)
-}
-
-export function formatStripePrice(price: StripePrice) {
-  const unit = price.intervalCount === 1 ? price.interval : `${price.intervalCount} ${price.interval}s`
-  return `${formatStripeAmount(price.amount, price.currency)} / ${unit}`
-}
-
-export function yearlySavings(monthly: StripePrice, yearly: StripePrice) {
-  if (monthly.currency !== yearly.currency) return null
-  const saved = monthly.amount * 12 - yearly.amount
+export function yearlySavings(monthly: StripePrice, yearly: StripePrice, currency = monthly.currency) {
+  const monthAmount = amountForCurrency(monthly, currency)
+  const yearAmount = amountForCurrency(yearly, currency)
+  if (monthAmount == null || yearAmount == null) return null
+  const saved = monthAmount * 12 - yearAmount
   return saved > 0 ? saved : null
 }
 
@@ -210,7 +203,8 @@ export function BillingCard({ billing, request, onPlans }: { billing: ShopBillin
   const redirect = useStripeRedirect(request)
   const end = billing.currentPeriodEnd ? billingDate(billing.currentPeriodEnd) : ''
   const trialEnd = billing.trialEnd || billing.currentPeriodEnd
-  const price = catalogPrice(catalog, billing.plan)
+  const listed = catalogPrice(catalog, billing.plan)
+  const price = listed ? priceInCurrency(listed, billing.currency) : null
   const priced = price ? formatStripePrice(price) : ''
   const days = billing.daysLeft
   return <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
@@ -249,10 +243,14 @@ export function BillingCard({ billing, request, onPlans }: { billing: ShopBillin
 export function PlanPicker({ request, onBack }: { request: Request; onBack: () => void }) {
   const { catalog, failed, loading, retry } = useStripePrice(request, true)
   const [interval, setInterval] = useState<PlanInterval>('month')
+  const [currency, setCurrency] = useState('')
   const redirect = useStripeRedirect(request)
   const yearly = catalog?.yearly ?? null
-  const price = interval === 'year' && yearly ? yearly : catalog?.monthly ?? null
-  const saved = catalog?.monthly && yearly && interval === 'year' ? yearlySavings(catalog.monthly, yearly) : null
+  const listed = interval === 'year' && yearly ? yearly : catalog?.monthly ?? null
+  const codes = listed ? currencyCodes(listed) : []
+  const selected = codes.includes(currency) ? currency : listed?.currency ?? ''
+  const price = listed && selected ? priceInCurrency(listed, selected) : listed
+  const saved = catalog?.monthly && yearly && interval === 'year' && selected ? yearlySavings(catalog.monthly, yearly, selected) : null
   const savings = saved != null && price ? `Save ${formatStripeAmount(saved, price.currency)} a year` : ''
   return <div className="mx-auto w-full max-w-[420pt] space-y-3">
     <Button type="button" variant="link" className="h-11 px-0" onClick={onBack}><ArrowLeft /> Back to Settings</Button>
@@ -271,11 +269,14 @@ export function PlanPicker({ request, onBack }: { request: Request; onBack: () =
           <button type="button" aria-pressed={interval === 'month'} className={`h-11 rounded-md text-sm font-medium ${interval === 'month' ? 'bg-primary text-primary-foreground' : 'border border-border bg-background text-foreground'}`} onClick={() => setInterval('month')}>Monthly</button>
           <button type="button" aria-pressed={interval === 'year'} className={`h-11 rounded-md text-sm font-medium ${interval === 'year' ? 'bg-primary text-primary-foreground' : 'border border-border bg-background text-foreground'}`} onClick={() => setInterval('year')}>Yearly</button>
         </div>}
+        {codes.length > 1 && <div role="group" aria-label="Currency" className="flex h-11 gap-2">
+          {codes.map(code => <button key={code} type="button" aria-pressed={selected === code} className={`h-11 flex-1 rounded-md text-sm font-medium ${selected === code ? 'bg-primary text-primary-foreground' : 'border border-border bg-background text-foreground'}`} onClick={() => setCurrency(code)}>{code.toUpperCase()}</button>)}
+        </div>}
         {savings && <p className="text-sm text-muted-foreground">{savings}</p>}
         {/* TODO(Martin): "What's included" copy is not approved, so the list is omitted. */}
         {failed && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><CircleAlert className="mt-0.5 size-4 shrink-0" /><span>Couldn't load the price. Check your connection and try again.</span></p>}
         {failed && <Button type="button" variant="outline" className="h-11" onClick={retry}>Retry</Button>}
-        <Button type="button" className="h-11 w-full" disabled={loading || failed || !price || !!redirect.opening} aria-busy={redirect.opening === 'checkout' || undefined} onClick={() => void redirect.open('checkout', { interval })}>{redirect.opening === 'checkout' && <Loader2 className="animate-spin" aria-hidden="true" />}{redirect.opening === 'checkout' ? 'Opening secure checkout…' : redirect.error ? 'Try again' : 'Subscribe'}</Button>
+        <Button type="button" className="h-11 w-full" disabled={loading || failed || !price || !selected || !!redirect.opening} aria-busy={redirect.opening === 'checkout' || undefined} onClick={() => void redirect.open('checkout', { interval, currency: selected })}>{redirect.opening === 'checkout' && <Loader2 className="animate-spin" aria-hidden="true" />}{redirect.opening === 'checkout' ? 'Opening secure checkout…' : redirect.error ? 'Try again' : 'Subscribe'}</Button>
         <p className="text-center text-xs text-muted-foreground">You'll be taken to Stripe's secure checkout. OPOS never sees your card details.</p>
         <RedirectNote opening={redirect.opening} slow={redirect.slow} error={redirect.error} />
       </CardContent>
