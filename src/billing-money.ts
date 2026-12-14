@@ -43,3 +43,17 @@ export function currencyCodes(price: MoneyPrice) {
   const codes = price.currencies?.length ? price.currencies.map(item => item.currency) : [price.currency]
   return codes.filter(code => offeredCurrencies.has(code))
 }
+
+export function currencyChoiceVisible(codes: string[]) {
+  return codes.includes('thb') && codes.includes('usd')
+}
+
+export function segmentStep(index: number, length: number, key: string) {
+  if (length < 1) return 0
+  const current = index < 0 ? 0 : index
+  if (key === 'Home') return 0
+  if (key === 'End') return length - 1
+  if (key === 'ArrowRight' || key === 'ArrowDown') return (current + 1) % length
+  if (key === 'ArrowLeft' || key === 'ArrowUp') return (current - 1 + length) % length
+  return current
+}

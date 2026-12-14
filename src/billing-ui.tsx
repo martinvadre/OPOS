@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { ArrowLeft, CircleAlert, CircleCheck, CircleX, Loader2, Lock, X } from 'lucide-react'
-import { amountForCurrency, currencyCodes, formatStripeAmount, formatStripePrice, priceInCurrency } from './billing-money'
+import { amountForCurrency, currencyChoiceVisible, currencyCodes, formatStripeAmount, formatStripePrice, priceInCurrency, segmentStep } from './billing-money'
 import { Badge } from './components/ui/badge'
 import { Button } from './components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
@@ -161,6 +161,30 @@ function RedirectNote({ opening, slow, error }: { opening: OpenKind | null; slow
   </>
 }
 
+function SegmentedControl({ label, value, options, onChange }: {
+  label: string
+  value: string
+  options: { value: string; label: string }[]
+  onChange: (value: string) => void
+}) {
+  const buttons = useRef(new Map<string, HTMLButtonElement>())
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const nextIndex = segmentStep(options.findIndex(option => option.value === value), options.length, event.key)
+    if (nextIndex === options.findIndex(option => option.value === value) && event.key !== 'Home' && event.key !== 'End') return
+    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const next = options[nextIndex]
+    onChange(next.value)
+    buttons.current.get(next.value)?.focus()
+  }
+  return <div role="radiogroup" aria-label={label} className="flex h-11 rounded-[8pt] border border-border bg-[#f6f8fc] p-0.5" onKeyDown={onKeyDown}>
+    {options.map(option => {
+      const checked = option.value === value
+      return <button key={option.value} ref={node => { if (node) buttons.current.set(option.value, node); else buttons.current.delete(option.value) }} type="button" role="radio" aria-checked={checked} tabIndex={checked ? 0 : -1} className={`min-w-0 flex-1 rounded-[6pt] text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${checked ? 'bg-white font-bold text-primary' : 'bg-transparent text-muted-foreground'}`} onClick={() => onChange(option.value)}>{option.label}</button>
+    })}
+  </div>
+}
+
 function PriceLine({ price, loading }: { price: StripePrice | null; loading: boolean }) {
   if (loading) return <div role="status" aria-label="Loading price…" className="h-10 w-40 animate-pulse rounded-md bg-muted" />
   if (!price) return null
@@ -240,10 +264,15 @@ export function BillingCard({ billing, request, onPlans }: { billing: ShopBillin
   </Card>
 }
 
-export function PlanPicker({ request, onBack }: { request: Request; onBack: () => void }) {
+export function PlanPicker({ request, onBack, initialInterval = 'month', initialCurrency = '' }: {
+  request: Request
+  onBack: () => void
+  initialInterval?: PlanInterval
+  initialCurrency?: string
+}) {
   const { catalog, failed, loading, retry } = useStripePrice(request, true)
-  const [interval, setInterval] = useState<PlanInterval>('month')
-  const [currency, setCurrency] = useState('')
+  const [interval, setInterval] = useState<PlanInterval>(initialInterval)
+  const [currency, setCurrency] = useState(initialCurrency)
   const redirect = useStripeRedirect(request)
   const yearly = catalog?.yearly ?? null
   const listed = interval === 'year' && yearly ? yearly : catalog?.monthly ?? null
@@ -251,8 +280,9 @@ export function PlanPicker({ request, onBack }: { request: Request; onBack: () =
   const fallback = codes.includes('thb') ? 'thb' : codes[0] ?? ''
   const selected = codes.includes(currency) ? currency : fallback
   const price = listed && selected ? priceInCurrency(listed, selected) : listed
-  const saved = catalog?.monthly && yearly && interval === 'year' && selected ? yearlySavings(catalog.monthly, yearly, selected) : null
+  const saved = catalog?.monthly && yearly && selected ? yearlySavings(catalog.monthly, yearly, selected) : null
   const savings = saved != null && price ? `Save ${formatStripeAmount(saved, price.currency)} a year` : ''
+  const currencyOptions = ['thb', 'usd'].filter(code => codes.includes(code)).map(code => ({ value: code, label: code.toUpperCase() }))
   return <div className="mx-auto w-full max-w-[420pt] space-y-3">
     <Button type="button" variant="link" className="h-11 px-0" onClick={onBack}><ArrowLeft /> Back to Settings</Button>
     <div className="space-y-2">
@@ -266,14 +296,9 @@ export function PlanPicker({ request, onBack }: { request: Request; onBack: () =
           {!!catalog?.trialDays && <Badge className="rounded-full bg-sidebar-accent text-primary-ink">Free trial</Badge>}
         </div>
         <PriceLine price={price} loading={loading} />
-        {yearly && <div role="group" aria-label="Plan length" className="grid h-11 grid-cols-2 gap-2">
-          <button type="button" aria-pressed={interval === 'month'} className={`h-11 rounded-md text-sm font-medium ${interval === 'month' ? 'bg-primary text-primary-foreground' : 'border border-border bg-background text-foreground'}`} onClick={() => setInterval('month')}>Monthly</button>
-          <button type="button" aria-pressed={interval === 'year'} className={`h-11 rounded-md text-sm font-medium ${interval === 'year' ? 'bg-primary text-primary-foreground' : 'border border-border bg-background text-foreground'}`} onClick={() => setInterval('year')}>Yearly</button>
-        </div>}
-        {codes.length > 1 && <div role="group" aria-label="Currency" className="flex h-11 gap-2">
-          {codes.map(code => <button key={code} type="button" aria-pressed={selected === code} className={`h-11 flex-1 rounded-md text-sm font-medium ${selected === code ? 'bg-primary text-primary-foreground' : 'border border-border bg-background text-foreground'}`} onClick={() => setCurrency(code)}>{code.toUpperCase()}</button>)}
-        </div>}
         {savings && <p className="text-sm text-muted-foreground">{savings}</p>}
+        {currencyChoiceVisible(currencyOptions.map(option => option.value)) && <SegmentedControl label="Currency" value={selected} options={currencyOptions} onChange={setCurrency} />}
+        {yearly && <SegmentedControl label="Plan length" value={interval} options={[{ value: 'month', label: 'Monthly' }, { value: 'year', label: 'Yearly' }]} onChange={value => setInterval(value as PlanInterval)} />}
         {/* TODO(Martin): "What's included" copy is not approved, so the list is omitted. */}
         {failed && <p role="alert" className="flex items-start gap-2 text-sm text-destructive"><CircleAlert className="mt-0.5 size-4 shrink-0" /><span>Couldn't load the price. Check your connection and try again.</span></p>}
         {failed && <Button type="button" variant="outline" className="h-11" onClick={retry}>Retry</Button>}

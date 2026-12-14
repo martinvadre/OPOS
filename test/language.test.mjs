@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { translate } from '../src/language.ts'
-import { currencyCodes, formatStripeAmount, formatStripePrice } from '../src/billing-money.ts'
+import { currencyChoiceVisible, currencyCodes, formatStripeAmount, formatStripePrice, segmentStep } from '../src/billing-money.ts'
 
 test('Thai UI labels translate without changing customer product names', () => {
   assert.equal(translate('  Settings  '), '  ตั้งค่า  ')
@@ -36,6 +36,14 @@ test('Thai UI labels translate without changing customer product names', () => {
   assert.deepEqual(currencyCodes({ amount: 29900, currency: 'thb', interval: 'month', intervalCount: 1 }), ['thb'])
   assert.deepEqual(currencyCodes({ amount: 29900, currency: 'thb', interval: 'month', intervalCount: 1, currencies: [{ currency: 'thb', amount: 29900 }, { currency: 'usd', amount: 799 }] }), ['thb', 'usd'])
   assert.deepEqual(currencyCodes({ amount: 900, currency: 'eur', interval: 'month', intervalCount: 1, currencies: [{ currency: 'eur', amount: 900 }, { currency: 'usd', amount: 799 }, { currency: 'thb', amount: 29900 }] }), ['usd', 'thb'])
+  assert.equal(currencyChoiceVisible(['thb', 'usd']), true)
+  assert.equal(currencyChoiceVisible(['thb']), false)
+  assert.equal(currencyChoiceVisible(['usd']), false)
+  assert.equal(segmentStep(0, 2, 'ArrowRight'), 1)
+  assert.equal(segmentStep(1, 2, 'ArrowLeft'), 0)
+  assert.equal(segmentStep(0, 2, 'Home'), 0)
+  assert.equal(segmentStep(0, 2, 'End'), 1)
+  assert.equal(translate('Plan length'), 'ระยะเวลาแพ็กเกจ')
   assert.equal(translate('Save ฿598.50 a year'), 'ประหยัด ฿598.50 ต่อปี')
   assert.equal(translate('Save $16.88 a year'), 'ประหยัด $16.88 ต่อปี')
   assert.equal(translate('THB'), 'บาท')

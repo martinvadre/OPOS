@@ -265,6 +265,7 @@ export const thai: Record<string, string> = {
   'Choose a monthly or yearly plan': 'เลือกแพ็กเกจรายเดือนหรือรายปี',
   'Choose a supported currency': 'เลือกสกุลเงินที่รองรับ',
   'Currency': 'สกุลเงิน',
+  'Plan length': 'ระยะเวลาแพ็กเกจ',
   'THB': 'บาท',
   'USD': 'ดอลลาร์สหรัฐ',
   '/ month': '/ เดือน',
