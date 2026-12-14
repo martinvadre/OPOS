@@ -7,7 +7,6 @@
   .register-viewport,
   .register-viewport body {
     touch-action: manipulation;
-    touch-action: pan-x pan-y;
   }
 
   /* iOS zooms in when focusing small form controls. */

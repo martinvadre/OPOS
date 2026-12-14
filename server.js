@@ -142,7 +142,7 @@ function updateRegisters(action, req, input, secure, owner) {
 }
 const attempts = new Map();
 const distDir = path.join(__dirname, 'dist');
-const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8' };
 const send = (res, status, value) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
 const products = data => data.products.filter(p => p.active).map(({ id, name, price, image, addons, hidden, category, priority, recipe }) => ({ id, name, price, category: category || '', priority: priority || 'medium', recipe: recipe || [], image: image || '', addons: addons || [], hidden: !!hidden })).sort((a, b) => a.name.localeCompare(b.name));
 // shortcut: send full history for one register; paginate if sales volume makes state slow.
@@ -597,7 +597,7 @@ async function handler(req, res) {
     res.writeHead(307, { Location: destination + url.search, 'Cache-Control': 'no-store' });
     return res.end();
   }
-  const file = ['/manage', '/manage/', '/pos', '/pos/', '/owner', '/owner/'].includes(url.pathname) ? 'index.html' : /^\/assets\/[\w.-]+$/.test(url.pathname) ? url.pathname.slice(1) : null;
+  const file = ['/manage', '/manage/', '/pos', '/pos/', '/owner', '/owner/'].includes(url.pathname) ? 'index.html' : url.pathname === '/robots.txt' || url.pathname === '/sitemap.xml' ? url.pathname.slice(1) : /^\/assets\/[\w.-]+$/.test(url.pathname) ? url.pathname.slice(1) : null;
   if (!file || !fs.existsSync(path.join(distDir, file))) return send(res, 404, { error: 'Not found' });
   res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   fs.createReadStream(path.join(distDir, file)).pipe(res);
