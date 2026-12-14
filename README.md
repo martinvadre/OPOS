@@ -18,7 +18,21 @@ A local IP address only works on the same network. For access elsewhere, install
 
 Add or edit products in **Menu**. Tap products to fill the basket, then check out to record a sale. Cash checkout checks the amount received and calculates change. If enabled in Settings, PromptPay checkout generates a QR code for the current total; the QR code does not verify payment automatically. **Reports** shows sales by date and payment method. Product deletion hides it from the catalog and keeps past sales.
 
-Owners sign in with email and password. To add a store, select **Create another store** in **Switch stores**. Reuse the same email and existing password to sign in to both stores together. Each store keeps its own inventory, sales, branches, and settings. Owners who have never added an email can use **Sign in to a legacy account**, then add an email in **Settings**. Changing email requires the current password. Email verification and email password recovery are not configured. Paired POS devices continue using QR pairing and PIN unlock.
+Owners sign in with email and password. To add a store, select **Create another store** in **Switch stores**. Reuse the same email and existing password to sign in to both stores together. Each store keeps its own inventory, sales, branches, and settings. Owners who have never added an email can use **Sign in to a legacy account**, then add an email in **Settings**. Changing email requires the current password. Paired POS devices continue using QR pairing and PIN unlock.
+
+Signing up or changing an email sends a verification link. The link uses a single-use token that expires after 24 hours. OPOS stores only a hash of that token. The shop can keep signing in, pairing registers, and selling before the email is verified. **Settings** on `/manage` shows a notice and a button to resend the link. Resend is limited to one message a minute and five an hour. Email password recovery is not configured.
+
+Without mail settings, development and the local preview print the verification link in the server console. Production does not print the link. To send real messages, set the SMTP variables below. OPOS does not use a paid email service. Leave `OPOS_REQUIRE_EMAIL_VERIFICATION` unset so existing shops are never blocked. Set it to `1` only if new sign-ups should verify before recording a sale or approving a register. Shops created earlier stay usable either way.
+
+```
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_SECURE=false
+SMTP_USER=
+SMTP_PASS=
+SMTP_FROM=noreply@example.com
+OPOS_REQUIRE_EMAIL_VERIFICATION=
+```
 
 Run `npm run build && npm test` to check the UI build and sale/stock behavior.
 

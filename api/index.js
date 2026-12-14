@@ -3,6 +3,8 @@ const { platformPostgres } = require('../platform-postgres');
 const { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, disconnectBranchDevices, pairedRegisterAccount, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute } = require('../registers');
 const { expenseMutation } = require('../expenses');
 const { normalizeEmail, sessionCookie, sessionToken, selectedProfile, browserSessions, signInCookies, sessionDuration, sessionRenewalWindow } = require('../session-cookie');
+const { assessToken, createVerification, hashToken, invalidLink, mailNotConfigured, missingEmail, resendDecision, saleBlockedByVerification, schemaStatements, tokenError, verificationRequiredNow } = require('../email-verification');
+const { deliverVerification, mailCanDeliver } = require('../mail');
 const crypto = require('node:crypto');
 const { Pool } = require('pg');
 const promptpayPayload = require('promptpay-qr');
@@ -25,6 +27,7 @@ async function ensureEmailStorage() {
       await client.query('ALTER TABLE pos_credentials ADD COLUMN IF NOT EXISTS email text');
       await client.query('DROP INDEX IF EXISTS pos_credentials_email_unique');
       await client.query('CREATE INDEX IF NOT EXISTS pos_credentials_email_lookup ON pos_credentials (lower(email)) WHERE email IS NOT NULL');
+      for (const statement of schemaStatements) await client.query(statement);
       await client.query("UPDATE pos_credentials SET email = $1 WHERE lower(username) = 'juicyburger' AND email IS DISTINCT FROM $1", ['klangkrung66@gmail.com']);
       await client.query('COMMIT');
     } catch (error) {
@@ -42,6 +45,23 @@ function checkPassword(password, stored) {
   return crypto.timingSafeEqual(Buffer.from(passwordHash, 'hex'), crypto.scryptSync(password, salt, 64));
 }
 function hashPassword(password) { const salt = crypto.randomBytes(16).toString('hex'); return `${salt}:${crypto.scryptSync(password, salt, 64).toString('hex')}`; }
+const loginTimingHash = hashPassword(crypto.randomBytes(32).toString('hex'));
+function passwordMatches(password, stored) {
+  try { return checkPassword(password, stored); }
+  catch { return false; }
+}
+function emailIsVerified(email, verifiedAt) { return Boolean(email && verifiedAt); }
+async function sendOwnerVerification(req, email, rawToken) {
+  try { return await deliverVerification(req, email, rawToken); }
+  catch { console.warn('OPOS verification email was not sent.'); return { delivered: false }; }
+}
+async function insertVerification(client, accountId, issued) {
+  await client.query('UPDATE pos_email_verifications SET used_at = COALESCE(used_at, now()) WHERE account_id = $1 AND used_at IS NULL', [accountId]);
+  await client.query(
+    'INSERT INTO pos_email_verifications (token_hash, account_id, email, expires_at, created_at) VALUES ($1, $2, $3, $4, $5)',
+    [issued.record.tokenHash, accountId, issued.record.email, new Date(issued.record.expiresAt), new Date(issued.record.sentAt)]
+  );
+}
 const products = data => data.products.filter(p => p.active).map(({ id, name, price, image, addons, hidden, category, priority, recipe }) => ({ id, name, price, category: category || '', priority: priority || 'medium', recipe: recipe || [], image: image || '', addons: addons || [], hidden: !!hidden })).sort((a, b) => a.name.localeCompare(b.name));
 // shortcut: send full history for one register; paginate if sales volume makes state slow.
 const sales = data => data.sales.slice().reverse().map(({ requestId, ...sale }) => sale);
@@ -169,7 +189,8 @@ async function login(req, res) {
        WHERE lower(c.email) = $1 OR ($1 IS NULL AND c.email IS NULL AND lower(c.username) = lower($2))
        ORDER BY c.id`, [email, legacy]);
     const password = typeof input.password === 'string' && input.password.length <= 1024 ? input.password : '';
-    const verified = saved.rows.filter(row => checkPassword(password, row.password_hash));
+    const candidates = saved.rows.length ? saved.rows : [{ id: null, password_hash: loginTimingHash }];
+    const verified = candidates.filter(row => row.id !== null && passwordMatches(password, row.password_hash));
     const active = verified.length && await client.query(
       "SELECT id FROM pos_state WHERE id = ANY($1::integer[]) AND payload->'platformSuspended' IS DISTINCT FROM 'true'::jsonb ORDER BY id FOR UPDATE",
       [verified.map(row => row.id)]
@@ -261,16 +282,64 @@ async function signup(req, res) {
       await client.query('COMMIT');
       return send(res, 409, { error: 'Use the existing store password to create another store with this email' });
     }
-    const account = await client.query('INSERT INTO pos_credentials (username, email, password_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING id', [username, email, hashPassword(password)]);
+    const issued = createVerification(email);
+    const account = await client.query('INSERT INTO pos_credentials (username, email, password_hash, email_verification_required) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING RETURNING id', [username, email, hashPassword(password), verificationRequiredNow()]);
     if (!account.rowCount) { await client.query('COMMIT'); return send(res, 409, { error: 'Username or email already exists' }); }
     const shop = { products: [], sales: [], promotions: [] };
     recordActivity(shop, 'signup');
     await client.query('INSERT INTO pos_state (id, payload) VALUES ($1, $2)', [account.rows[0].id, shop]);
+    await insertVerification(client, account.rows[0].id, issued);
     const token = crypto.randomBytes(32).toString('hex');
     await client.query('INSERT INTO pos_sessions (token_hash, expires_at, account_id) VALUES ($1, NOW() + $3 * INTERVAL \'1 second\', $2)', [hash(token), account.rows[0].id, sessionDuration]);
     await client.query('COMMIT');
     res.setHeader('Set-Cookie', signInCookies(req, token, true, account.rows[0].id, false));
-    return send(res, 201, { ok: true, accountId: account.rows[0].id });
+    await sendOwnerVerification(req, email, issued.token);
+    return send(res, 201, { ok: true, accountId: account.rows[0].id, emailVerified: false });
+  } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+}
+
+async function verifyOwnerEmail(req, res) {
+  const input = await body(req);
+  const raw = typeof input?.token === 'string' ? input.token : '';
+  if (!/^[A-Za-z0-9_-]{43}$/.test(raw)) return send(res, 400, { error: invalidLink });
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query('SELECT account_id, email, expires_at, used_at FROM pos_email_verifications WHERE token_hash = $1 FOR UPDATE', [hashToken(raw)]);
+    const row = rows[0];
+    const state = assessToken(row && { tokenHash: hashToken(raw), usedAt: row.used_at ? new Date(row.used_at).getTime() : null, expiresAt: new Date(row.expires_at).getTime() });
+    if (!row || state !== 'valid') { await client.query('COMMIT'); return send(res, 400, { error: tokenError(state) }); }
+    const account = await client.query('SELECT email FROM pos_credentials WHERE id = $1 FOR UPDATE', [row.account_id]);
+    if (!account.rowCount || (account.rows[0].email || '').toLowerCase() !== row.email) {
+      await client.query('COMMIT');
+      return send(res, 400, { error: invalidLink });
+    }
+    await client.query('UPDATE pos_email_verifications SET used_at = now() WHERE token_hash = $1 AND used_at IS NULL', [hashToken(raw)]);
+    await client.query('UPDATE pos_credentials SET email_verified_at = now() WHERE id = $1', [row.account_id]);
+    await client.query('COMMIT');
+    return send(res, 200, { ok: true });
+  } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+}
+
+async function resendOwnerEmail(req, res, accountId) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query('SELECT email, email_verified_at FROM pos_credentials WHERE id = $1 FOR UPDATE', [accountId]);
+    if (!rows.length) { await client.query('COMMIT'); return send(res, 503, { error: 'Login not configured' }); }
+    const email = (rows[0].email || '').toLowerCase();
+    if (!email) { await client.query('COMMIT'); return send(res, 400, { error: missingEmail }); }
+    if (rows[0].email_verified_at) { await client.query('COMMIT'); return send(res, 200, { ok: true, emailVerified: true }); }
+    const recent = await client.query("SELECT created_at FROM pos_email_verifications WHERE account_id = $1 AND created_at > now() - interval '1 hour'", [accountId]);
+    const decision = resendDecision(recent.rows.map(row => new Date(row.created_at).getTime()));
+    if (!decision.ok) { await client.query('COMMIT'); return send(res, 429, { error: decision.error, retryAfterSeconds: decision.retryAfterSeconds }); }
+    if (!mailCanDeliver()) { await client.query('COMMIT'); return send(res, 503, { error: mailNotConfigured }); }
+    const issued = createVerification(email);
+    const delivery = await sendOwnerVerification(req, email, issued.token);
+    if (!delivery.delivered) { await client.query('ROLLBACK'); return send(res, 503, { error: mailNotConfigured }); }
+    await insertVerification(client, accountId, issued);
+    await client.query('COMMIT');
+    return send(res, 200, { ok: true, emailVerified: false });
   } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
 }
 
@@ -281,7 +350,7 @@ module.exports = async function handler(req, res) {
     if (!['GET', 'HEAD'].includes(req.method) && origin && origin !== `https://${req.headers.host}`) return send(res, 403, { error: 'Invalid origin' });
     let route = String(req.query.path || '').replace(/^\/+/, '');
     if (route.startsWith('platform/')) return await ownerRoute(req, res, route.slice('platform/'.length), send, () => body(req), { ...platform, query: req.query }, true);
-    if (['login', 'signup', 'settings'].includes(route)) await ensureEmailStorage();
+    if (['login', 'signup', 'settings', 'email/verify', 'email/resend'].includes(route)) await ensureEmailStorage();
     const register = route.startsWith('register/');
     let accountId, registerName, registerId, registerRole, input;
     let branchId = req.headers['x-opos-branch'] || 'main';
@@ -306,6 +375,7 @@ module.exports = async function handler(req, res) {
       if (route === 'profiles' && req.method === 'GET') return await shopProfiles(req, res);
       if (route === 'login' && req.method === 'POST') return await login(req, res);
       if (route === 'signup' && req.method === 'POST') return await signup(req, res);
+      if (route === 'email/verify' && req.method === 'POST') return await verifyOwnerEmail(req, res);
       const session = token && await pool.query(
         "SELECT account_id, expires_at <= NOW() + $2 * INTERVAL '1 second' AS should_renew, s.payload->'platformSuspended' = 'true' AS suspended FROM pos_sessions JOIN pos_state s ON s.id = account_id WHERE token_hash = $1 AND expires_at > NOW()",
         [hash(token), sessionRenewalWindow]
@@ -336,9 +406,16 @@ module.exports = async function handler(req, res) {
         if (!renewed.rowCount) return send(res, 401, { error: 'Sign in to continue' });
         res.setHeader('Set-Cookie', sessionCookie(token, true, profile));
       }
+      if (!register && route === 'email/resend' && req.method === 'POST') return await resendOwnerEmail(req, res, accountId);
       if (route === 'state' && req.headers['x-opos-profile'] === 'default') {
         const cookie = sessionCookie(token, true, accountId);
         res.setHeader('Set-Cookie', session.rows[0].should_renew ? [sessionCookie(token, true), cookie] : cookie);
+      }
+    }
+    if (verificationRequiredNow() && req.method === 'POST' && (route === 'sales' || route === 'registers/approve')) {
+      const gate = await pool.query('SELECT email_verified_at, email_verification_required FROM pos_credentials WHERE id = $1', [accountId]);
+      if (saleBlockedByVerification({ emailVerifiedAt: gate.rows[0]?.email_verified_at, emailVerificationRequired: gate.rows[0]?.email_verification_required === true })) {
+        return send(res, 403, { error: 'Verify your email to continue' });
       }
     }
     if (!register && route === 'platform-offers') {
@@ -417,19 +494,19 @@ module.exports = async function handler(req, res) {
     });
     if (route === 'session' && req.method === 'GET') return send(res, 200, { ok: true });
     if (route === 'settings' && req.method === 'GET') {
-      const { rows } = await pool.query('SELECT c.username, c.email, c.promptpay_id, s.payload FROM pos_credentials c JOIN pos_state s ON s.id = c.id WHERE c.id = $1', [accountId]);
+      const { rows } = await pool.query('SELECT c.username, c.email, c.email_verified_at, c.promptpay_id, s.payload FROM pos_credentials c JOIN pos_state s ON s.id = c.id WHERE c.id = $1', [accountId]);
       if (!rows.length) return send(res, 503, { error: 'Login not configured' });
       const data = branchState(rows[0].payload, branchId);
       if (!data) return send(res, 404, { error: 'Branch not found' });
       const recipient = branchId === 'main' ? rows[0].promptpay_id : data.promptpayId;
-      return send(res, 200, { username: rows[0].username, email: rows[0].email || '', promptpayId: recipient || '', promptpayEnabled: promptpayEnabled(data, recipient), manualPayments: manualPayments(data) });
+      return send(res, 200, { username: rows[0].username, email: rows[0].email || '', emailVerified: emailIsVerified(rows[0].email, rows[0].email_verified_at), promptpayId: recipient || '', promptpayEnabled: promptpayEnabled(data, recipient), manualPayments: manualPayments(data) });
     }
     if (route === 'settings' && req.method === 'PUT') {
       const input = await readBody();
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
-        const { rows } = await client.query('SELECT username, email, password_hash, promptpay_id FROM pos_credentials WHERE id = $1 FOR UPDATE', [accountId]);
+        const { rows } = await client.query('SELECT username, email, email_verified_at, password_hash, promptpay_id FROM pos_credentials WHERE id = $1 FOR UPDATE', [accountId]);
         if (!rows.length) { await client.query('COMMIT'); return send(res, 503, { error: 'Login not configured' }); }
         const username = typeof input.username === 'string' ? input.username.trim() : rows[0].username;
         const email = input.email === undefined ? rows[0].email : normalizeEmail(input.email);
@@ -461,12 +538,16 @@ module.exports = async function handler(req, res) {
           if (typeof input.newPassword !== 'string' || input.newPassword.length < 12 || input.newPassword.length > 1024) { await client.query('COMMIT'); return send(res, 400, { error: 'New password must be 12–1024 characters' }); }
           passwordHash = hashPassword(input.newPassword);
         }
-        if (email && email !== rows[0].email) {
+        const previousEmail = (rows[0].email || '').toLowerCase();
+        const emailChanged = Boolean(email && email !== previousEmail);
+        if (emailChanged) {
           await client.query("SELECT pg_advisory_xact_lock(hashtext('opos-owner-email'), hashtext($1))", [email]);
           const existing = await client.query('SELECT 1 FROM pos_credentials WHERE lower(email) = $1 AND id <> $2', [email, accountId]);
           if (existing.rowCount) { await client.query('ROLLBACK'); return send(res, 409, { error: 'Email already exists' }); }
         }
-        await client.query('UPDATE pos_credentials SET username = $1, password_hash = $2, promptpay_id = $3, email = $4 WHERE id = $5', [username, passwordHash, branchId === 'main' ? promptpayId || null : rows[0].promptpay_id, email, accountId]);
+        const issued = emailChanged ? createVerification(email) : null;
+        if (issued) await insertVerification(client, accountId, issued);
+        const updated = await client.query('UPDATE pos_credentials SET username = $1, password_hash = $2, promptpay_id = $3, email = $4, email_verified_at = CASE WHEN $6 THEN NULL ELSE email_verified_at END WHERE id = $5 RETURNING email_verified_at', [username, passwordHash, branchId === 'main' ? promptpayId || null : rows[0].promptpay_id, email, accountId, emailChanged]);
         if (branchId !== 'main' && input.promptpayId !== undefined) data.promptpayId = promptpayId || null;
         if (input.promptpayEnabled !== undefined || input.manualPayments !== undefined || (branchId !== 'main' && input.promptpayId !== undefined)) {
           saveBranch(shop, branchId, data);
@@ -474,7 +555,8 @@ module.exports = async function handler(req, res) {
         }
         if (input.newPassword !== undefined) await client.query('DELETE FROM pos_sessions WHERE account_id = $1 AND token_hash <> $2', [accountId, hash(token)]);
         await client.query('COMMIT');
-        return send(res, 200, { username, email: email || '', promptpayId: promptpayId || '', promptpayEnabled: promptpayEnabled(data, promptpayId), manualPayments: manualPayments(data) });
+        if (issued) await sendOwnerVerification(req, email, issued.token);
+        return send(res, 200, { username, email: email || '', emailVerified: emailIsVerified(email, updated.rows[0].email_verified_at), promptpayId: promptpayId || '', promptpayEnabled: promptpayEnabled(data, promptpayId), manualPayments: manualPayments(data) });
       } catch (error) { await client.query('ROLLBACK'); if (error.code === '23505') return send(res, 409, { error: 'Username or email already exists' }); throw error; } finally { client.release(); }
     }
     if (route === 'state' && req.method === 'GET') {
