@@ -99,7 +99,7 @@ export function RegisterAccess({ request, onUnlock }: { request: Request; onUnlo
                 <p role="alert" className="text-[14px] text-balance text-[#B91C1C]">{error}</p>
               </div>}
           </div>
-          {pairing?.qr && <p className="text-center text-sm text-balance text-muted-foreground">Scan with an owner’s device or share this code with the owner.</p>}
+          <p className={`text-center text-sm text-balance text-muted-foreground${pairing?.qr ? '' : ' invisible'}`} aria-hidden={pairing?.qr ? undefined : true}>Scan with an owner’s device or share this code with the owner.</p>
           <p className="min-h-[15pt] text-center font-mono text-xl leading-none font-semibold tracking-widest" translate="no">{pairing?.code || '\u00a0'}</p>
           <p className="min-h-[1.25em] text-center text-sm text-muted-foreground" role="status">{pairing?.code ? 'Waiting for approval' : '\u00a0'}</p>
           {pairing?.code ? <Button asChild className="min-h-[44pt] w-full">

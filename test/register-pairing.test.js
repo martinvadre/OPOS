@@ -29,7 +29,7 @@ test('pairing pages keep pinch zoom, a heading, and search metadata', () => {
   assert.match(screen, /aspect-square w-\[180pt\]/)
   assert.match(screen, /AlertCircle aria-hidden="true" className="size-\[20px\] text-\[#B91C1C\]"/)
   assert.match(screen, /role="alert" className="text-\[14px\] text-balance text-\[#B91C1C\]"/)
-  assert.match(screen, /pairing\?\.qr && <p className="text-center text-sm text-balance text-muted-foreground">Scan with an owner/)
+  assert.match(screen, /\$\{pairing\?\.qr \? '' : ' invisible'\}`\} aria-hidden=\{pairing\?\.qr \? undefined : true\}>Scan with an owner/)
   assert.match(screen, /pairingFailureMessage/)
   assert.match(fs.readFileSync(path.join(root, 'src/pairing-failure.ts'), 'utf8'), /Couldn\u2019t get a pairing code\./)
   assert.match(screen, /error \? 'Try again' : 'Get pairing code'/)
