@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, Search, SquarePen } from 'lucide-react'
+import { AlertCircle, ArrowLeft, Search, SquarePen } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
@@ -94,9 +94,12 @@ export function RegisterAccess({ request, onUnlock }: { request: Request; onUnlo
           <div className="relative mx-auto aspect-square w-[180pt] max-w-full overflow-hidden bg-muted">
             {pairing?.qr
               ? <img src={pairing.qr} alt="Scan to approve this register" width={240} height={240} className="size-full" />
-              : error && <p role="alert" className="absolute inset-0 grid place-items-center px-3 text-center text-sm text-balance text-destructive">{error}</p>}
+              : error && <div className="absolute inset-0 grid content-center justify-items-center gap-2 px-3 text-center">
+                <AlertCircle aria-hidden="true" className="size-[20px] text-[#B91C1C]" />
+                <p role="alert" className="text-[14px] text-balance text-[#B91C1C]">{error}</p>
+              </div>}
           </div>
-          <p className="text-center text-sm text-balance text-muted-foreground">Scan with an owner’s device or share this code with the owner.</p>
+          {pairing?.qr && <p className="text-center text-sm text-balance text-muted-foreground">Scan with an owner’s device or share this code with the owner.</p>}
           <p className="min-h-[15pt] text-center font-mono text-xl leading-none font-semibold tracking-widest" translate="no">{pairing?.code || '\u00a0'}</p>
           <p className="min-h-[1.25em] text-center text-sm text-muted-foreground" role="status">{pairing?.code ? 'Waiting for approval' : '\u00a0'}</p>
           {pairing?.code ? <Button asChild className="min-h-[44pt] w-full">
