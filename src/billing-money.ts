@@ -37,7 +37,9 @@ export function priceInCurrency(price: MoneyPrice, currency: string | null | und
   return { ...price, amount, currency }
 }
 
+const offeredCurrencies = new Set(['thb', 'usd'])
+
 export function currencyCodes(price: MoneyPrice) {
-  if (price.currencies?.length) return price.currencies.map(item => item.currency)
-  return [price.currency]
+  const codes = price.currencies?.length ? price.currencies.map(item => item.currency) : [price.currency]
+  return codes.filter(code => offeredCurrencies.has(code))
 }

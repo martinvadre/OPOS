@@ -193,13 +193,17 @@ test('currency options are parsed and checkout rejects any other currency', asyn
   // Fixture amounts stand in for a Stripe Price. They are not hard-coded product prices.
   const fixturePrice = {
     unit_amount: 29900, currency: 'thb',
-    currency_options: { usd: { unit_amount: 799 }, eur: { unit_amount: '799' }, USD: { unit_amount: 799 } },
+    currency_options: { usd: { unit_amount: 799 }, eur: { unit_amount: 900 }, USD: { unit_amount: 799 } },
     recurring: { interval: 'month', interval_count: 1 },
   };
   const parsed = await billing.fetchStripePrice({
     secretKey, priceId, fetchImpl: async () => ({ ok: true, json: async () => fixturePrice }),
   });
   assert.deepEqual(parsed.currencies, [{ currency: 'thb', amount: 29900 }, { currency: 'usd', amount: 799 }]);
+  const euroPrimary = await billing.fetchStripePrice({
+    secretKey, priceId, fetchImpl: async () => ({ ok: true, json: async () => ({ unit_amount: 900, currency: 'eur', currency_options: { usd: { unit_amount: 799 }, thb: { unit_amount: 29900 } }, recurring: { interval: 'month', interval_count: 1 } }) }),
+  });
+  assert.deepEqual(euroPrimary.currencies, [{ currency: 'thb', amount: 29900 }, { currency: 'usd', amount: 799 }]);
   const monthly = { amount: 29900, currency: 'thb', currencies: parsed.currencies };
   const yearly = { amount: 299000, currency: 'thb', currencies: [{ currency: 'thb', amount: 299000 }, { currency: 'usd', amount: 7900 }] };
   assert.equal(billing.yearlySavings(monthly, yearly, 'thb'), 59800);
@@ -216,19 +220,26 @@ test('currency options are parsed and checkout rejects any other currency', asyn
   });
   assert.equal(accepted.status, 200);
   assert.equal(sessionCurrency, 'usd');
+  let rejectedCalls = [];
   const rejected = await billing.checkoutResponse({
     billing: {}, accountId: 7, origin: 'https://shop.example', currency: 'eur', env: stripeEnv,
     fetchImpl: async (url) => {
+      rejectedCalls.push(String(url));
       if (String(url).includes('/v1/prices/')) return { ok: true, json: async () => fixturePrice };
       throw new Error('checkout should not be created');
     },
   });
   assert.equal(rejected.status, 400);
   assert.equal(rejected.body.error, 'Choose a supported currency');
+  assert.equal(rejectedCalls.some(url => url.includes('/v1/checkout/sessions')), false);
   assert.equal((await billing.checkoutResponse({ billing: {}, accountId: 7, origin: 'https://shop.example', currency: 'USD', env: stripeEnv, fetchImpl: async () => { throw new Error('unused'); } })).status, 400);
   const stored = billing.reduceBilling({}, subscriptionEvent('active', { currency: 'usd' }));
   assert.equal(stored.billing.currency, 'usd');
   assert.equal(billing.billingView(stored.billing, stripeEnv).currency, 'usd');
+  for (const file of ['server.js', 'api/index.js']) {
+    const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+    assert.match(source, /checkoutResponse\([\s\S]*currency:/);
+  }
 });
 
 test('a trial length that is not a whole number is logged once and stays off', async () => {
@@ -365,6 +376,9 @@ test('file server keeps sales open unless the hard lock is on', async () => {
     const bad = await call(live.base, 'billing/webhook', 'POST', '{"type":"customer.subscription.updated"}', { 'stripe-signature': 't=1,v1=deadbeef' });
     assert.equal(bad.status, 400);
     assert.equal((await call(live.base, 'billing')).data.state, 'none');
+    const otherCurrency = await call(live.base, 'billing/checkout', 'POST', { currency: 'eur' });
+    assert.equal(otherCurrency.status, 400);
+    assert.equal(otherCurrency.data.error, 'Choose a supported currency');
     const event = subscriptionEvent('past_due');
     const raw = JSON.stringify(event);
     const signed = sign(webhookSecret, raw);

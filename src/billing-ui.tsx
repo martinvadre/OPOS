@@ -248,7 +248,8 @@ export function PlanPicker({ request, onBack }: { request: Request; onBack: () =
   const yearly = catalog?.yearly ?? null
   const listed = interval === 'year' && yearly ? yearly : catalog?.monthly ?? null
   const codes = listed ? currencyCodes(listed) : []
-  const selected = codes.includes(currency) ? currency : listed?.currency ?? ''
+  const fallback = codes.includes('thb') ? 'thb' : codes[0] ?? ''
+  const selected = codes.includes(currency) ? currency : fallback
   const price = listed && selected ? priceInCurrency(listed, selected) : listed
   const saved = catalog?.monthly && yearly && interval === 'year' && selected ? yearlySavings(catalog.monthly, yearly, selected) : null
   const savings = saved != null && price ? `Save ${formatStripeAmount(saved, price.currency)} a year` : ''

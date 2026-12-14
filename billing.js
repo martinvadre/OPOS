@@ -4,6 +4,7 @@ const toleranceSeconds = 300;
 const statuses = new Set(['none', 'incomplete', 'incomplete_expired', 'trialing', 'active', 'past_due', 'unpaid', 'canceled', 'paused']);
 
 const pricePattern = /^price_[A-Za-z0-9]{3,}$/;
+const offeredCurrencies = new Set(['thb', 'usd']);
 
 function configuredTrialDays(env) {
   const raw = env.OPOS_BILLING_TRIAL_DAYS;
@@ -413,7 +414,7 @@ async function createPortalSession({ secretKey, customerId, returnUrl, fetchImpl
 
 function requestedCurrency(currency) {
   if (currency == null || currency === '') return '';
-  return typeof currency === 'string' && /^[a-z]{3}$/.test(currency) ? currency : null;
+  return typeof currency === 'string' && offeredCurrencies.has(currency) ? currency : null;
 }
 
 async function checkoutResponse({ billing, accountId, email, origin, interval, currency, env = process.env, fetchImpl }) {
@@ -467,12 +468,13 @@ function currencyAmount(amount) {
 }
 
 function currencyOptions(price) {
-  const amounts = [{ currency: price.currency, amount: price.unit_amount }];
+  const amounts = [];
+  if (offeredCurrencies.has(price.currency)) amounts.push({ currency: price.currency, amount: price.unit_amount });
   const options = price.currency_options;
   if (!options || typeof options !== 'object' || Array.isArray(options)) return amounts;
   const extras = [];
   for (const [code, option] of Object.entries(options)) {
-    if (code === price.currency || !/^[a-z]{3}$/.test(code)) continue;
+    if (code === price.currency || !offeredCurrencies.has(code)) continue;
     const amount = currencyAmount(option?.unit_amount);
     if (amount == null) continue;
     extras.push({ currency: code, amount });
