@@ -21,6 +21,8 @@ async function main() {
     await client.query('ALTER TABLE pos_credentials ADD COLUMN IF NOT EXISTS email text');
     await client.query('DROP INDEX IF EXISTS pos_credentials_email_unique');
     await client.query('CREATE INDEX IF NOT EXISTS pos_credentials_email_lookup ON pos_credentials (lower(email)) WHERE email IS NOT NULL');
+    const { schemaStatements } = require('../email-verification');
+    for (const statement of schemaStatements) await client.query(statement);
     await client.query('INSERT INTO pos_credentials (id, username, password_hash) VALUES (1, $1, $2) ON CONFLICT (id) DO NOTHING', ['admin', process.env.POS_PASSWORD_HASH]);
     if (/^(0\d{9}|\d{13})$/.test(process.env.POS_PROMPTPAY_ID || '')) await client.query('UPDATE pos_credentials SET promptpay_id = $1 WHERE id = 1 AND promptpay_id IS NULL', [process.env.POS_PROMPTPAY_ID]);
     if (process.argv.includes('--credentials-only')) { await client.query('COMMIT'); console.log('Login credentials initialized.'); return; }
