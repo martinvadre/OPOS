@@ -9,9 +9,13 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './components/ui/alert-dialog'
 
 type ActivityEntry = { count: number; lastAt: string }
-type Account = { id: number; name: string; username: string; email: string; suspended: boolean; activity: Record<string, ActivityEntry> }
-type AccountsPage = { accounts: Account[]; hasNext: boolean }
+type Account = { id: number; name: string; username: string; email: string; suspended: boolean; subscription?: string; activity: Record<string, ActivityEntry> }
+type AccountsPage = { accounts: Account[]; hasNext: boolean; billingEnabled?: boolean }
 type Code = { code: string; label: string; percent: number; active: boolean; redemptions: number }
+const subscriptionLabels: Record<string, string> = {
+  none: 'No plan', incomplete: 'No plan', trial: 'Free trial', active: 'Active', past_due: 'Payment failed', ending: 'Canceled', expired: 'Expired',
+}
+const subscriptionVariant = (status: string) => status === 'active' ? 'default' : status === 'past_due' ? 'destructive' : status === 'ending' ? 'outline' : 'secondary'
 const activityNames: Record<string, string> = {
   signup: 'Sign-up', signin: 'Sign-ins', sale: 'Sales recorded', menu: 'Menu changes', stock: 'Stock changes',
   table: 'Table actions', promotion: 'Promotion changes', expense: 'Expense changes', offer: 'Codes redeemed',
@@ -170,12 +174,14 @@ function OwnerDashboard({ signOut }: { signOut: () => Promise<void> }) {
           {!accounts ? !error && <p role="status" className="text-sm text-muted-foreground">Loading shops…</p> : accounts.accounts.length === 0
             ? <p className="text-sm text-muted-foreground">No matching shops.</p>
             : <Table>
-              <TableHeader><TableRow><TableHead>Shop</TableHead><TableHead>Status</TableHead><TableHead>Latest activity</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
+              <TableHeader><TableRow><TableHead>Shop</TableHead><TableHead>Status</TableHead>{accounts.billingEnabled && <TableHead>Subscription</TableHead>}<TableHead>Latest activity</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
               <TableBody>{accounts.accounts.map(account => {
                 const latest = activityRows(account)[0]?.[1].lastAt
+                const subscription = account.subscription || 'none'
                 return <TableRow key={account.id}>
                   <TableCell><div className="font-medium">{accountName(account)}</div><div className="text-xs text-muted-foreground">{account.email || account.username} · #{account.id}</div></TableCell>
                   <TableCell><Badge variant={account.suspended ? 'destructive' : 'secondary'}>{account.suspended ? 'Suspended' : 'Active'}</Badge></TableCell>
+                  {accounts.billingEnabled && <TableCell><Badge variant={subscriptionVariant(subscription)} className={`rounded-full ${subscription === 'trial' ? 'bg-sidebar-accent text-primary-ink' : ''}`}>{subscriptionLabels[subscription] || 'No plan'}</Badge></TableCell>}
                   <TableCell>{latest ? dateTime(latest) : '—'}</TableCell>
                   <TableCell><div className="flex justify-end gap-2">
                     <Button size="sm" variant="outline" aria-expanded={selectedId === account.id} aria-label={`Activity for ${accountName(account)}`} onClick={() => setSelectedId(selectedId === account.id ? undefined : account.id)}>Activity</Button>

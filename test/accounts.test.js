@@ -277,7 +277,8 @@ test('sign-up, account settings, and register data are isolated', { skip: !proce
     assert.equal((await call('platform/accounts', 'GET', undefined, platformOwner.cookie + 'a')).status, 401);
     assert.equal((await call('state', 'GET', undefined, platformOwner.cookie)).status, 401);
     const platformAccount = (await call('platform/accounts', 'GET', undefined, platformOwner.cookie)).data.accounts.find(account => account.id === a.data.accountId);
-    assert.deepEqual(Object.keys(platformAccount).sort(), ['activity', 'email', 'id', 'name', 'suspended', 'username']);
+    assert.deepEqual(Object.keys(platformAccount).sort(), ['activity', 'email', 'id', 'name', 'subscription', 'suspended', 'username']);
+    assert.equal(platformAccount.subscription, 'none');
     assert.ok(platformAccount.activity.signin.count > 0);
     assert.ok(platformAccount.activity.sale.count > 0);
     assert.equal((await call('platform/codes', 'POST', { code: 'welcome10', label: 'Welcome', percent: 101 }, platformOwner.cookie)).status, 400);
