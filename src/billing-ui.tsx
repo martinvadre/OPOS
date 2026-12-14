@@ -177,10 +177,10 @@ function SegmentedControl({ label, value, options, onChange }: {
     onChange(next.value)
     buttons.current.get(next.value)?.focus()
   }
-  return <div role="radiogroup" aria-label={label} className="flex h-11 rounded-[8pt] border border-border bg-[#f6f8fc] p-0.5" onKeyDown={onKeyDown}>
+  return <div role="radiogroup" aria-label={label} className="flex h-11 rounded-[8pt] border border-border bg-[#f6f8fc] p-1" onKeyDown={onKeyDown}>
     {options.map(option => {
       const checked = option.value === value
-      return <button key={option.value} ref={node => { if (node) buttons.current.set(option.value, node); else buttons.current.delete(option.value) }} type="button" role="radio" aria-checked={checked} tabIndex={checked ? 0 : -1} className={`min-w-0 flex-1 rounded-[6pt] text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${checked ? 'bg-white font-bold text-primary' : 'bg-transparent text-muted-foreground'}`} onClick={() => onChange(option.value)}>{option.label}</button>
+      return <button key={option.value} ref={node => { if (node) buttons.current.set(option.value, node); else buttons.current.delete(option.value) }} type="button" role="radio" aria-checked={checked} tabIndex={checked ? 0 : -1} className={`min-w-0 flex-1 rounded-[6pt] text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${checked ? 'bg-white font-bold text-primary shadow-sm' : 'bg-transparent text-muted-foreground'}`} onClick={() => onChange(option.value)}>{option.label}</button>
     })}
   </div>
 }
