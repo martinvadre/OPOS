@@ -3,6 +3,7 @@ const { platformPostgres } = require('../platform-postgres');
 const { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, disconnectBranchDevices, pairedRegisterAccount, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute } = require('../registers');
 const { expenseMutation } = require('../expenses');
 const { normalizeEmail, sessionCookie, sessionToken, selectedProfile, browserSessions, signInCookies, sessionDuration, sessionRenewalWindow } = require('../session-cookie');
+const { specialAccountUsername, specialAccountEmail, isReservedUsername, specialAccountIdentityLocked } = require('../special-account');
 const crypto = require('node:crypto');
 const { Pool } = require('pg');
 const promptpayPayload = require('promptpay-qr');
@@ -25,7 +26,11 @@ async function ensureEmailStorage() {
       await client.query('ALTER TABLE pos_credentials ADD COLUMN IF NOT EXISTS email text');
       await client.query('DROP INDEX IF EXISTS pos_credentials_email_unique');
       await client.query('CREATE INDEX IF NOT EXISTS pos_credentials_email_lookup ON pos_credentials (lower(email)) WHERE email IS NOT NULL');
-      await client.query("UPDATE pos_credentials SET email = $1 WHERE lower(username) = 'juicyburger' AND email IS DISTINCT FROM $1", ['klangkrung66@gmail.com']);
+      const reservedUsername = specialAccountUsername();
+      const assignedEmail = specialAccountEmail();
+      if (reservedUsername && assignedEmail) {
+        await client.query('UPDATE pos_credentials SET email = $1 WHERE lower(username) = lower($2) AND email IS DISTINCT FROM $1', [assignedEmail, reservedUsername]);
+      }
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -244,7 +249,7 @@ async function signup(req, res) {
   const password = input.password;
   const email = normalizeEmail(input.email);
   if (!email) return send(res, 400, { error: 'Enter a valid email address' });
-  if (username.toLowerCase() === 'juicyburger' || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
+  if (isReservedUsername(username) || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
   if (typeof password !== 'string' || password.length < 12 || password.length > 1024) return send(res, 400, { error: 'Password must be 12–1024 characters' });
   const ip = `signup:${String(req.headers['x-vercel-forwarded-for'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').slice(0, 121)}`;
   const client = await pool.connect();
@@ -433,7 +438,7 @@ module.exports = async function handler(req, res) {
         if (!rows.length) { await client.query('COMMIT'); return send(res, 503, { error: 'Login not configured' }); }
         const username = typeof input.username === 'string' ? input.username.trim() : rows[0].username;
         const email = input.email === undefined ? rows[0].email : normalizeEmail(input.email);
-        if (rows[0].username.toLowerCase() === 'juicyburger' && (username !== rows[0].username || email !== 'klangkrung66@gmail.com')) {
+        if (specialAccountIdentityLocked(rows[0].username, username, email)) {
           await client.query('ROLLBACK');
           return send(res, 400, { error: 'This store uses its assigned sign-in email' });
         }
@@ -441,7 +446,7 @@ module.exports = async function handler(req, res) {
         if (input.email !== undefined && email !== rows[0].email && (typeof input.currentPassword !== 'string' || input.currentPassword.length > 1024 || !checkPassword(input.currentPassword, rows[0].password_hash))) {
           await client.query('ROLLBACK'); return send(res, 403, { error: 'Current password is incorrect' });
         }
-        if ((username !== rows[0].username && username.toLowerCase() === 'juicyburger') || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) { await client.query('COMMIT'); return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' }); }
+        if ((username !== rows[0].username && isReservedUsername(username)) || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) { await client.query('COMMIT'); return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' }); }
         if (input.promptpayEnabled !== undefined && typeof input.promptpayEnabled !== 'boolean') { await client.query('COMMIT'); return send(res, 400, { error: 'Choose whether PromptPay is enabled' }); }
         if (input.manualPayments !== undefined && !validManualPayments(input.manualPayments)) { await client.query('COMMIT'); return send(res, 400, { error: 'Enter up to 8 unique payment names of 1–30 characters' }); }
         const state = await client.query('SELECT payload FROM pos_state WHERE id = $1 FOR UPDATE', [accountId]);

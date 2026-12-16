@@ -22,6 +22,12 @@ Owners sign in with email and password. To add a store, select **Create another 
 
 Run `npm run build && npm test` to check the UI build and sale/stock behavior.
 
+## Reserved store account
+
+`SPECIAL_ACCOUNT_USERNAME` and `SPECIAL_ACCOUNT_EMAIL` identify an optional store whose sign-in email stays assigned and whose username cannot be registered or renamed to. Export both in the shell before starting the local server, and set the same names in the Vercel project environment for Production and Preview. OPOS does not load a `.env` file on its own. `.env.example` lists placeholder values such as `reserved-store` and `admin@example.com`.
+
+When `SPECIAL_ACCOUNT_USERNAME` is unset, no username is reserved and no store is locked. When `SPECIAL_ACCOUNT_EMAIL` is unset or not a valid email address, OPOS does not assign or require a sign-in email. A missing or invalid value does not stop the server.
+
 ## Release versions
 
 OPOS releases start at `1.0.0`. Increment the middle number for a larger feature update and reset the last number to zero, for example `1.1.0`. Increment the last number for a small patch, for example `1.1.1`. Tag releases with a `v` prefix.

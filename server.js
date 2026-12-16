@@ -2,6 +2,7 @@ const { ownerRoute, normalizeCode, redeemCode, activityType, recordActivity, acc
 const { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, pairedRegisterAccount, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute } = require('./registers');
 const { expenseMutation } = require('./expenses');
 const { normalizeEmail, sessionCookie, sessionToken, selectedProfile, browserSessions, signInCookies, sessionDuration, sessionRenewalWindow } = require('./session-cookie');
+const { specialAccountEmail, isReservedUsername, specialAccountIdentityLocked } = require('./special-account');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -46,7 +47,8 @@ if (fs.existsSync(accountsDir)) {
 const accountFile = (id, name) => path.join(accountDirectories.get(id), name);
 function credentials(id) {
   const account = JSON.parse(fs.readFileSync(accountFile(id, 'credentials.json'), 'utf8'));
-  if (account.username.toLowerCase() === 'juicyburger') account.email = 'klangkrung66@gmail.com';
+  const assignedEmail = specialAccountEmail();
+  if (assignedEmail && isReservedUsername(account.username)) account.email = assignedEmail;
   return account;
 }
 function promptpayId(id) {
@@ -207,7 +209,7 @@ async function handler(req, res) {
     const username = legacyUsername || crypto.randomUUID();
     const email = normalizeEmail(input.email);
     if (!email) return send(res, 400, { error: 'Enter a valid email address' });
-    if (username.toLowerCase() === 'juicyburger' || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
+    if (isReservedUsername(username) || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
     if (typeof input.password !== 'string' || input.password.length < 12 || input.password.length > 1024) return send(res, 400, { error: 'Password must be 12–1024 characters' });
     const key = `signup:${req.socket.remoteAddress}`;
     const recent = (attempts.get(key) || []).filter(t => Date.now() - t < 60000);
@@ -387,7 +389,7 @@ async function handler(req, res) {
       const saved = credentials(accountId);
       const username = typeof input.username === 'string' ? input.username.trim() : saved.username;
       const email = input.email === undefined ? saved.email : normalizeEmail(input.email);
-      if (saved.username.toLowerCase() === 'juicyburger' && (username !== saved.username || email !== saved.email)) return send(res, 400, { error: 'This store uses its assigned sign-in email' });
+      if (specialAccountIdentityLocked(saved.username, username, email)) return send(res, 400, { error: 'This store uses its assigned sign-in email' });
       if (input.email !== undefined && !email) return send(res, 400, { error: 'Enter a valid email address' });
       if (input.email !== undefined && email !== saved.email && (typeof input.currentPassword !== 'string' || input.currentPassword.length > 1024 || !checkPassword(input.currentPassword, saved.passwordHash))) {
         return send(res, 403, { error: 'Current password is incorrect' });
@@ -395,7 +397,7 @@ async function handler(req, res) {
       if (email && email !== saved.email && [...accountDirectories.keys()].some(id => id !== accountId && credentials(id).email?.toLowerCase() === email)) {
         return send(res, 409, { error: 'Username or email already exists' });
       }
-      if ((username !== saved.username && username.toLowerCase() === 'juicyburger') || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
+      if ((username !== saved.username && isReservedUsername(username)) || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
       if (input.promptpayEnabled !== undefined && typeof input.promptpayEnabled !== 'boolean') return send(res, 400, { error: 'Choose whether PromptPay is enabled' });
       if (input.manualPayments !== undefined && !validManualPayments(input.manualPayments)) return send(res, 400, { error: 'Enter up to 8 unique payment names of 1–30 characters' });
       const nextPromptpayId = input.promptpayId === undefined ? branchRecipient() : typeof input.promptpayId === 'string' ? input.promptpayId.trim() : null;
