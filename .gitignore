@@ -13,6 +13,7 @@ dist/
 .DS_Store
 
 .opos-preview/
+.claude/
 
 opos-registers.json*
 
