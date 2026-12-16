@@ -3,6 +3,8 @@ const { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch
 const { expenseMutation } = require('./expenses');
 const { normalizeEmail, sessionCookie, sessionToken, selectedProfile, browserSessions, signInCookies, sessionDuration, sessionRenewalWindow } = require('./session-cookie');
 const { specialAccountEmail, isReservedUsername, specialAccountIdentityLocked } = require('./special-account');
+const { assessToken, createVerification, hashToken, invalidLink, mailNotConfigured, missingEmail, resendDecision, saleBlockedByVerification, tokenError, verificationRequiredNow } = require('./email-verification');
+const { deliverVerification, mailCanDeliver } = require('./mail');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -65,6 +67,48 @@ function checkPassword(password, stored) {
   return crypto.timingSafeEqual(Buffer.from(passwordHash, 'hex'), crypto.scryptSync(password, salt, 64));
 }
 function hashPassword(password) { const salt = crypto.randomBytes(16).toString('hex'); return `${salt}:${crypto.scryptSync(password, salt, 64).toString('hex')}`; }
+const loginTimingHash = hashPassword(crypto.randomBytes(32).toString('hex'));
+function passwordMatches(password, stored) {
+  try { return checkPassword(password, stored); }
+  catch { return false; }
+}
+function emailVerified(account) { return Boolean(account.email && account.emailVerifiedAt); }
+async function sendOwnerVerification(req, email, rawToken) {
+  try { return await deliverVerification(req, email, rawToken); }
+  catch { console.warn('OPOS verification email was not sent.'); return { delivered: false }; }
+}
+function verifyOwnerEmail(input) {
+  const raw = typeof input?.token === 'string' ? input.token : '';
+  if (!/^[A-Za-z0-9_-]{43}$/.test(raw)) return { status: 400, value: { error: invalidLink } };
+  const digest = hashToken(raw);
+  const found = [...accountDirectories.keys()].find(id => credentials(id).emailVerification?.tokenHash === digest);
+  if (!found) return { status: 400, value: { error: invalidLink } };
+  const saved = credentials(found);
+  const state = assessToken(saved.emailVerification);
+  if (state !== 'valid' || (saved.email || '').toLowerCase() !== saved.emailVerification.email) return { status: 400, value: { error: tokenError(state) } };
+  saved.emailVerifiedAt = Date.now();
+  saved.emailVerification.usedAt = saved.emailVerifiedAt;
+  saveCredentials(found, saved);
+  return { status: 200, value: { ok: true } };
+}
+async function resendOwnerEmail(req, accountId) {
+  const saved = credentials(accountId);
+  const email = saved.email?.toLowerCase() || '';
+  if (!email) return { status: 400, value: { error: missingEmail } };
+  if (saved.emailVerifiedAt) return { status: 200, value: { ok: true, emailVerified: true } };
+  const decision = resendDecision(saved.emailVerificationSends);
+  if (!decision.ok) return { status: 429, value: { error: decision.error, retryAfterSeconds: decision.retryAfterSeconds } };
+  if (!mailCanDeliver()) return { status: 503, value: { error: mailNotConfigured } };
+  const issued = createVerification(email);
+  const delivery = await sendOwnerVerification(req, email, issued.token);
+  if (!delivery.delivered) return { status: 503, value: { error: mailNotConfigured } };
+  const current = credentials(accountId);
+  if ((current.email || '').toLowerCase() !== email || current.emailVerifiedAt) return { status: 200, value: { ok: true, emailVerified: emailVerified(current) } };
+  current.emailVerification = issued.record;
+  current.emailVerificationSends = [...decision.recent, issued.record.sentAt];
+  saveCredentials(accountId, current);
+  return { status: 200, value: { ok: true, emailVerified: false } };
+}
 const shops = new Map();
 for (const id of accountDirectories.keys()) {
   checkPassword('', credentials(id).passwordHash);
@@ -193,8 +237,10 @@ async function handler(req, res) {
     const email = normalizeEmail(input.email ?? input.username);
     const legacy = typeof input.username === 'string' ? input.username.trim().toLowerCase() : '';
     const password = typeof input.password === 'string' && input.password.length <= 1024 ? input.password : '';
-    const verified = [...accountDirectories.keys()].map(id => [id, credentials(id)]).filter(([, account]) =>
-      (email ? account.email?.toLowerCase() === email : !account.email && account.username.toLowerCase() === legacy) && checkPassword(password, account.passwordHash));
+    const candidates = [...accountDirectories.keys()].map(id => [id, credentials(id)]).filter(([, account]) =>
+      email ? account.email?.toLowerCase() === email : !account.email && account.username.toLowerCase() === legacy);
+    const checked = candidates.length ? candidates : [[null, { passwordHash: loginTimingHash }]];
+    const verified = checked.filter(([id, account]) => id !== null && passwordMatches(password, account.passwordHash));
     const matches = verified.filter(([id]) => !suspended(id));
     if (verified.length && !matches.length) return send(res, 403, { error: 'Shop access is suspended' });
     if (!matches.length) { recent.push(Date.now()); attempts.set(key, recent); return send(res, 401, { error: 'Wrong email or password' }); }
@@ -240,6 +286,7 @@ async function handler(req, res) {
     }
     const accountId = Math.max(...accountDirectories.keys()) + 1;
     const token = crypto.randomBytes(32).toString('hex');
+    const issued = createVerification(email);
     const shop = { products: [], sales: [], promotions: [] };
     recordActivity(shop, 'signup');
     fs.mkdirSync(accountsDir, { recursive: true, mode: 0o700 });
@@ -248,6 +295,10 @@ async function handler(req, res) {
     try {
       writeFile(path.join(temporary, 'credentials.json'), JSON.stringify({
         username, email, passwordHash: hashPassword(input.password),
+        emailVerifiedAt: null,
+        emailVerificationRequired: verificationRequiredNow(),
+        emailVerification: issued.record,
+        emailVerificationSends: [issued.record.sentAt],
         sessions: { [tokenHash(token)]: Date.now() + sessionDuration * 1000 },
       }));
       writeFile(path.join(temporary, 'pos-data.json'), JSON.stringify(shop));
@@ -259,7 +310,12 @@ async function handler(req, res) {
     accountDirectories.set(accountId, directory);
     shops.set(accountId, shop);
     res.setHeader('Set-Cookie', signInCookies(req, token, secure, accountId, false));
-    return send(res, 201, { ok: true, accountId });
+    await sendOwnerVerification(req, email, issued.token);
+    return send(res, 201, { ok: true, accountId, emailVerified: false });
+  }
+  if (url.pathname === '/api/email/verify' && req.method === 'POST') {
+    const result = verifyOwnerEmail(await body(req));
+    return send(res, result.status, result.value);
   }
   if (url.pathname === '/api/profiles' && req.method === 'GET') {
     const sessions = browserSessions(req);
@@ -340,6 +396,13 @@ async function handler(req, res) {
     if (!shop) return send(res, 404, { error: 'Shop not found' });
     if (shop.platformSuspended === true) return send(res, 403, { error: 'Shop access is suspended' });
     const route = url.pathname.slice('/api/'.length);
+    if (!register && route === 'email/resend' && req.method === 'POST') {
+      const result = await resendOwnerEmail(req, accountId);
+      return send(res, result.status, result.value);
+    }
+    if (saleBlockedByVerification(credentials(accountId)) && req.method === 'POST' && (route === 'sales' || route === 'registers/approve')) {
+      return send(res, 403, { error: 'Verify your email to continue' });
+    }
     if (!register && route === 'platform-offers') {
       if (req.method === 'GET') return send(res, 200, { offers: shop.platformOffers || [] });
       if (req.method === 'POST') {
@@ -416,7 +479,10 @@ async function handler(req, res) {
       return send(res, 403, { error: 'Billing is managed by the shop owner' });
     }
     if (url.pathname === '/api/session' && req.method === 'GET') return send(res, 200, { ok: true });
-    if (url.pathname === '/api/settings' && req.method === 'GET') return send(res, 200, { username: credentials(accountId).username, email: credentials(accountId).email || '', promptpayId: branchRecipient(), promptpayEnabled: promptpayEnabled(data, branchRecipient()), manualPayments: manualPayments(data) });
+    if (url.pathname === '/api/settings' && req.method === 'GET') {
+      const account = credentials(accountId);
+      return send(res, 200, { username: account.username, email: account.email || '', emailVerified: emailVerified(account), promptpayId: branchRecipient(), promptpayEnabled: promptpayEnabled(data, branchRecipient()), manualPayments: manualPayments(data) });
+    }
     if (url.pathname === '/api/settings' && req.method === 'PUT') {
       const input = requestBody;
       const saved = credentials(accountId);
@@ -449,14 +515,23 @@ async function handler(req, res) {
         return send(res, 409, { error: 'Username already exists' });
       }
       saved.username = username;
-      if (email) saved.email = email;
+      const previousEmail = saved.email?.toLowerCase() || '';
+      let issued = null;
+      if (email && email !== previousEmail) {
+        saved.email = email;
+        saved.emailVerifiedAt = null;
+        issued = createVerification(email);
+        saved.emailVerification = issued.record;
+        saved.emailVerificationSends = [...(saved.emailVerificationSends || []).filter(sentAt => Date.now() - sentAt < 60 * 60 * 1000), issued.record.sentAt];
+      } else if (email) saved.email = email;
       saveCredentials(accountId, saved);
+      if (issued) await sendOwnerVerification(req, email, issued.token);
       if (input.promptpayId !== undefined) {
         if (branchId === 'main') writeFile(accountFile(accountId, 'promptpay-id.txt'), nextPromptpayId + '\n');
         else next.promptpayId = nextPromptpayId;
       }
       if (input.promptpayEnabled !== undefined || input.manualPayments !== undefined || (branchId !== 'main' && input.promptpayId !== undefined)) save(next);
-      return send(res, 200, { username, email: email || '', promptpayId: nextPromptpayId, promptpayEnabled: promptpayEnabled(data, nextPromptpayId), manualPayments: manualPayments(data) });
+      return send(res, 200, { username, email: email || '', emailVerified: emailVerified(saved), promptpayId: nextPromptpayId, promptpayEnabled: promptpayEnabled(data, nextPromptpayId), manualPayments: manualPayments(data) });
     }
     if (url.pathname === '/api/state' && req.method === 'GET') {
       const catalog = products(data);
@@ -634,7 +709,7 @@ async function handler(req, res) {
     res.writeHead(307, { Location: destination + url.search, 'Cache-Control': 'no-store' });
     return res.end();
   }
-  const file = ['/manage', '/manage/', '/pos', '/pos/', '/owner', '/owner/'].includes(url.pathname) ? 'index.html' : url.pathname === '/robots.txt' || url.pathname === '/sitemap.xml' ? url.pathname.slice(1) : /^\/assets\/[\w.-]+$/.test(url.pathname) ? url.pathname.slice(1) : null;
+  const file = ['/manage', '/manage/', '/pos', '/pos/', '/owner', '/owner/', '/verify-email', '/verify-email/'].includes(url.pathname) ? 'index.html' : url.pathname === '/robots.txt' || url.pathname === '/sitemap.xml' ? url.pathname.slice(1) : /^\/assets\/[\w.-]+$/.test(url.pathname) ? url.pathname.slice(1) : null;
   if (!file || !fs.existsSync(path.join(distDir, file))) return send(res, 404, { error: 'Not found' });
   res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   fs.createReadStream(path.join(distDir, file)).pipe(res);

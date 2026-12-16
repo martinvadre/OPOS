@@ -197,6 +197,7 @@ export function App() {
   const [legacyLogin, setLegacyLogin] = useState(false)
   const [loginEmail, setLoginEmail] = useState('')
   const [settingsEmail, setSettingsEmail] = useState('')
+  const [emailVerified, setEmailVerified] = useState<boolean | null>(null)
   const [editingEmail, setEditingEmail] = useState(false)
   const [emailPassword, setEmailPassword] = useState('')
   const emailBeforeEdit = useRef('')
@@ -519,8 +520,8 @@ export function App() {
 
   useEffect(() => {
     if (registerMode || !authenticated || tab !== 'settings') return
-    setSettingsLoaded(false); setEditingPromptpay(false); setEditingEmail(false); setEmailPassword('')
-    api<{ email?: string; promptpayId?: string; promptpayEnabled?: boolean; manualPayments?: string[] }>('settings').then(result => { setSettingsEmail(result.email || ''); setPromptpayId(result.promptpayId || ''); setPromptpayEnabled(!!result.promptpayEnabled); setManualPayments(result.manualPayments || ['Scan', 'EDC']); setManualPaymentDraft(result.manualPayments || ['Scan', 'EDC']); setSettingsLoaded(true) }).catch(error)
+    setSettingsLoaded(false); setEmailVerified(null); setEditingPromptpay(false); setEditingEmail(false); setEmailPassword('')
+    api<{ email?: string; emailVerified?: boolean; promptpayId?: string; promptpayEnabled?: boolean; manualPayments?: string[] }>('settings').then(result => { setSettingsEmail(result.email || ''); setEmailVerified(result.emailVerified === true); setPromptpayId(result.promptpayId || ''); setPromptpayEnabled(!!result.promptpayEnabled); setManualPayments(result.manualPayments || ['Scan', 'EDC']); setManualPaymentDraft(result.manualPayments || ['Scan', 'EDC']); setSettingsLoaded(true) }).catch(error)
   }, [registerMode, authenticated, tab])
   useEffect(() => {
     if (!authenticated || !billing?.enabled) return
@@ -577,11 +578,20 @@ export function App() {
     }
     setBusy(true)
     try {
-      const result = await api<{ email: string }>('settings', 'PUT', { email: settingsEmail, currentPassword: emailPassword })
+      const result = await api<{ email: string; emailVerified?: boolean }>('settings', 'PUT', { email: settingsEmail, currentPassword: emailPassword })
       setSettingsEmail(result.email)
+      setEmailVerified(result.emailVerified === true)
       setEditingEmail(false)
       setEmailPassword('')
       setNotice({ text: 'Email updated', error: false })
+    } catch (cause) { error(cause) }
+    finally { setBusy(false) }
+  }
+  async function resendVerification() {
+    setBusy(true)
+    try {
+      await api('email/resend', 'POST')
+      setNotice({ text: 'Verification email sent. Open the link in that message. It works once and expires in 24 hours.', error: false })
     } catch (cause) { error(cause) }
     finally { setBusy(false) }
   }
@@ -1242,6 +1252,13 @@ export function App() {
                 </div>
                 <div className="space-y-inset">
                   {billing?.enabled && <BillingCard billing={billing} request={api} onPlans={() => setBillingPanel('plans')} />}
+                  {settingsLoaded && settingsEmail && emailVerified === false && <Card className="gap-3 border-0 bg-background p-inset shadow-sm">
+                    <CardHeader className="px-0"><CardTitle className="text-primary-ink">Email verification</CardTitle></CardHeader>
+                    <CardContent className="space-y-3 px-0">
+                      <p className="text-sm text-foreground">Your email is not verified yet. You can keep using OPOS. Verify it so we know this inbox is yours.</p>
+                      <Button type="button" className="min-h-[44pt] px-[12pt]" disabled={busy} onClick={resendVerification}>Resend verification email</Button>
+                    </CardContent>
+                  </Card>}
                   <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
                     <CardHeader className="px-0"><CardTitle>Email</CardTitle></CardHeader>
                     <CardContent className="px-0">
@@ -1255,6 +1272,7 @@ export function App() {
                           </div>
                         </div>
                         {editingEmail && <div className="space-y-2"><Label htmlFor="email-current-password">Current password</Label><Input id="email-current-password" type="password" autoComplete="current-password" value={emailPassword} onChange={event => setEmailPassword(event.target.value)} required maxLength={1024} /></div>}
+                        {settingsLoaded && settingsEmail && emailVerified && <p className="text-sm text-primary-ink">Email verified</p>}
                       </form>
                     </CardContent>
                   </Card>
