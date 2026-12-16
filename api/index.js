@@ -14,7 +14,7 @@ const { promotionsWithUsage, promotionFields, validPromotion, promotionProductsA
 const { tableState, tableMutation, productInOpenOrder, changesOrderProduct } = require('../tables');
 const { manualPayments, promptpayEnabled, validManualPayments } = require('../payment-methods');
 const { validSale, recordSale, editSale } = require('../sales');
-const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('../stock');
+const { stockMutation, removeStockItem, validProductRecipes, addonsLinkedToAddonStock, addonLinkError, stockWithPacks } = require('../stock');
 const { billingConfig, billingView, saleBlocked, parseSignedEvent, readRawBody: readStripeBody, checkoutResponse, portalResponse, priceResponse, requestOrigin, warnBillingConfig } = require('../billing');
 warnBillingConfig();
 const { applyPostgresBillingEvent } = require('../billing-postgres');
@@ -722,6 +722,7 @@ module.exports = async function handler(req, res) {
       const p = await readBody();
       if (!validProduct(p)) return send(res, 400, { error: 'Enter a valid product and add-ons' });
       const result = await mutate(data => {
+        if (!addonsLinkedToAddonStock(data, p)) return { status: 400, value: { error: addonLinkError } };
         if (!validProductRecipes(data, p)) return { status: 400, value: { error: 'Use valid recipe quantities; add-on stock must be in the Add-on category' } };
         if (duplicateProductName(data.products, p.name)) return { status: 409, value: { error: 'A product with this name already exists' } };
         const id = Math.max(0, ...data.products.map(p => p.id)) + 1;
@@ -737,6 +738,7 @@ module.exports = async function handler(req, res) {
       const result = await mutate(data => {
         const current = data.products.find(p => p.id === Number(match[1]) && p.active);
         if (!current) return { status: 404, value: { error: 'Product not found' } };
+        if (!addonsLinkedToAddonStock(data, p, current)) return { status: 400, value: { error: addonLinkError } };
         if (!validProductRecipes(data, p, current)) return { status: 400, value: { error: 'Use valid recipe quantities; add-on stock must be in the Add-on category' } };
         if (duplicateProductName(data.products, p.name, current.id)) return { status: 409, value: { error: 'A product with this name already exists' } };
         if (changesOrderProduct(current, p) && productInOpenOrder(data, current.id)) return { status: 409, value: { error: 'Finish open table orders before changing this product' } };

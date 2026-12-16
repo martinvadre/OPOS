@@ -46,11 +46,27 @@ function validRecipe(data, recipe) {
   return true;
 }
 
+const addonLinkError = 'Link each add-on to a stock item in the Add-on category';
+
+function addonRecipe(addon, current) {
+  if (addon?.recipe !== undefined) return addon.recipe;
+  const name = typeof addon?.name === 'string' ? addon.name.trim().toLowerCase() : '';
+  return current?.addons?.find(saved => saved.name.toLowerCase() === name)?.recipe;
+}
+
+function addonLinkedToAddonStock(data, recipe) {
+  return Array.isArray(recipe) && recipe.length > 0 && recipe.every(line => (data.stock || []).find(item => item.id === line.stockId)?.category?.trim().toLowerCase() === 'add-on');
+}
+
+function addonsLinkedToAddonStock(data, product, current) {
+  return Array.isArray(product?.addons) && product.addons.every(addon => addonLinkedToAddonStock(data, addonRecipe(addon, current)));
+}
+
 function validProductRecipes(data, product, current) {
   const base = product.recipe === undefined ? current?.recipe : product.recipe;
   return validRecipe(data, base) && product.addons.every(addon => {
-    const recipe = addon.recipe === undefined ? current?.addons?.find(saved => saved.name.toLowerCase() === addon.name.trim().toLowerCase())?.recipe : addon.recipe;
-    return validRecipe(data, recipe) && (recipe || []).every(line => (data.stock || []).find(item => item.id === line.stockId)?.category?.trim().toLowerCase() === 'add-on');
+    const recipe = addonRecipe(addon, current);
+    return validRecipe(data, recipe) && addonLinkedToAddonStock(data, recipe);
   });
 }
 
@@ -166,4 +182,4 @@ function deductStock(data, usage) {
   }
 }
 
-module.exports = { validRecipe, stockMutation, removeStockItem, deductStock, stockWithPacks, validProductRecipes, recipeUnitCost };
+module.exports = { validRecipe, stockMutation, removeStockItem, deductStock, stockWithPacks, validProductRecipes, addonsLinkedToAddonStock, addonLinkError, recipeUnitCost };

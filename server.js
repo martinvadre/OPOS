@@ -17,7 +17,7 @@ const { promotionsWithUsage, promotionFields, validPromotion, promotionProductsA
 const { tableState, tableMutation, productInOpenOrder, changesOrderProduct } = require('./tables');
 const { manualPayments, promptpayEnabled, validManualPayments } = require('./payment-methods');
 const { validSale, recordSale, editSale } = require('./sales');
-const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('./stock');
+const { stockMutation, removeStockItem, validProductRecipes, addonsLinkedToAddonStock, addonLinkError, stockWithPacks } = require('./stock');
 const { billingView, saleBlocked, parseSignedEvent, readRawBody: readStripeBody, applyBillingEvent, fileBillingStore, requestOrigin, checkoutResponse, portalResponse, priceResponse, billingConfig, warnBillingConfig } = require('./billing');
 if (require.main === module || process.env.POS_PREVIEW === '1') warnBillingConfig();
 const { parseJsonBody, readRawBody, clientBodyError } = require('./request-body');
@@ -648,6 +648,7 @@ async function handler(req, res) {
     if (url.pathname === '/api/products' && req.method === 'POST') {
       const p = requestBody;
       if (!validProduct(p)) return send(res, 400, { error: 'Enter a valid product and add-ons' });
+      if (!addonsLinkedToAddonStock(data, p)) return send(res, 400, { error: addonLinkError });
       if (!validProductRecipes(data, p)) return send(res, 400, { error: 'Use valid recipe quantities; add-on stock must be in the Add-on category' });
       const next = structuredClone(data);
       if (duplicateProductName(next.products, p.name)) return send(res, 409, { error: 'A product with this name already exists' });
@@ -663,6 +664,7 @@ async function handler(req, res) {
       const next = structuredClone(data);
       const current = next.products.find(p => p.id === Number(match[1]) && p.active);
       if (!current) return send(res, 404, { error: 'Product not found' });
+      if (!addonsLinkedToAddonStock(data, p, current)) return send(res, 400, { error: addonLinkError });
       if (!validProductRecipes(data, p, current)) return send(res, 400, { error: 'Use valid recipe quantities; add-on stock must be in the Add-on category' });
       if (duplicateProductName(next.products, p.name, current.id)) return send(res, 409, { error: 'A product with this name already exists' });
       if (changesOrderProduct(current, p) && productInOpenOrder(next, current.id)) return send(res, 409, { error: 'Finish open table orders before changing this product' });
