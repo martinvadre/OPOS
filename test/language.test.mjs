@@ -8,6 +8,8 @@ test('Thai UI labels translate without changing customer product names', () => {
   assert.equal(translate('  Settings  '), '  ตั้งค่า  ')
   assert.equal(translate('3 guests'), '3 คน')
   assert.equal(translate('Thai tea'), 'Thai tea')
+  assert.equal(translate('A product with this name already exists'), 'มีสินค้าชื่อนี้แล้ว')
+  assert.equal(translate('Stock item already exists'), 'มีรายการสต็อกนี้แล้ว')
   const trialDate = new Date(2026, 11, 24).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' })
   assert.equal(
     translate("Your free trial ends on 24 Dec 2026. After that it's ฿299 / month."),
