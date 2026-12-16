@@ -15,9 +15,10 @@ const { tableState, tableMutation, productInOpenOrder, changesOrderProduct } = r
 const { manualPayments, promptpayEnabled, validManualPayments } = require('../payment-methods');
 const { validSale, recordSale, editSale } = require('../sales');
 const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('../stock');
-const { billingConfig, billingView, saleBlocked, parseSignedEvent, readRawBody, checkoutResponse, portalResponse, priceResponse, requestOrigin, warnBillingConfig } = require('../billing');
+const { billingConfig, billingView, saleBlocked, parseSignedEvent, readRawBody: readStripeBody, checkoutResponse, portalResponse, priceResponse, requestOrigin, warnBillingConfig } = require('../billing');
 warnBillingConfig();
 const { applyPostgresBillingEvent } = require('../billing-postgres');
+const { parseJsonBody, clientBodyError } = require('../request-body');
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2, idleTimeoutMillis: 10000 });
 const platform = platformPostgres(pool);
@@ -77,10 +78,10 @@ const validAddons = addons => Array.isArray(addons) && addons.length <= 20 && ad
 const validProduct = p => p && typeof p.name === 'string' && p.name.trim().length > 0 && p.name.trim().length <= 120 && Number.isSafeInteger(p.price) && p.price >= 0 && p.price <= 100000000 && validAddons(p.addons) && (p.category === undefined || (typeof p.category === 'string' && p.category.trim().length <= 60)) && (p.priority === undefined || ['high', 'medium', 'low'].includes(p.priority)) && (p.image === undefined || (typeof p.image === 'string' && p.image.length <= 2000000));
 
 async function body(req) {
-  const value = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : req.body;
-  const raw = typeof value === 'string' ? value : JSON.stringify(value ?? {});
-  if (Buffer.byteLength(raw) > 2500000) throw new Error('Request too large');
-  return typeof value === 'string' ? JSON.parse(value || '{}') : value ?? {};
+  if (Object.hasOwn(req, 'oposJsonBody')) return req.oposJsonBody;
+  const value = parseJsonBody(req.body);
+  req.oposJsonBody = value;
+  return value;
 }
 
 async function mutateShop(accountId, change) {
@@ -352,7 +353,7 @@ async function resendOwnerEmail(req, res, accountId) {
 }
 
 async function billingWebhook(req, res) {
-  const raw = await readRawBody(req);
+  const raw = await readStripeBody(req);
   const stripe = billingConfig();
   if (!stripe.enabled) return send(res, 503, { error: 'Billing is not configured' });
   const parsed = parseSignedEvent(raw, req.headers['stripe-signature'], stripe.webhookSecret);
@@ -368,6 +369,7 @@ module.exports = async function handler(req, res) {
     if (!['GET', 'HEAD'].includes(req.method) && origin && origin !== `https://${req.headers.host}`) return send(res, 403, { error: 'Invalid origin' });
     let route = String(req.query.path || '').replace(/^\/+/, '');
     if (route === 'billing/webhook' && req.method === 'POST') return await billingWebhook(req, res);
+    if (!['GET', 'HEAD'].includes(req.method)) req.body = await body(req);
     if (!process.env.DATABASE_URL) return send(res, 503, { error: 'Database not configured' });
     if (route.startsWith('platform/')) return await ownerRoute(req, res, route.slice('platform/'.length), send, () => body(req), { ...platform, query: req.query }, true);
     if (['login', 'signup', 'settings', 'email/verify', 'email/resend'].includes(route)) await ensureEmailStorage();
@@ -780,8 +782,9 @@ module.exports = async function handler(req, res) {
     }
     return send(res, 404, { error: 'Not found' });
   } catch (error) {
-    if (error instanceof SyntaxError) return send(res, 400, { error: 'Invalid JSON' });
-    if (error.message === 'Request too large') return send(res, 413, { error: error.message });
+    const clientError = clientBodyError(error);
+    if (clientError) return send(res, clientError.status, { error: clientError.error });
+    if (error?.statusCode === 413 || error?.message === 'Request too large') return send(res, 413, { error: 'Request too large' });
     console.error('POS API error:', error.message);
     return send(res, 500, { error: 'Server error' });
   }
