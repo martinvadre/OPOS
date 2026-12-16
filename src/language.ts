@@ -211,6 +211,47 @@ export const thai: Record<string, string> = {
   'Not set': 'ยังไม่ได้ตั้งค่า', 'Loading…': 'กำลังโหลด…', 'Edit': 'แก้ไข', 'Save': 'บันทึก',
   'Restaurant': 'ร้านอาหาร', 'Restaurant with dine-in tables': 'ร้านอาหารที่มีโต๊ะนั่ง',
   'Sign out': 'ออกจากระบบ',
+  'Store and register': 'ร้านและเครื่องขาย',
+  'Store name': 'ชื่อร้าน',
+  'Store name saved': 'บันทึกชื่อร้านแล้ว',
+  'Manage branches': 'จัดการสาขา',
+  'Edit branch': 'แก้ไขสาขา',
+  'Add branch': 'เพิ่มสาขา',
+  'Branches': 'สาขา',
+  'Branch saved': 'บันทึกสาขาแล้ว',
+  'Branch added': 'เพิ่มสาขาแล้ว',
+  'Branch removed': 'ลบสาขาแล้ว',
+  'Branch name': 'ชื่อสาขา',
+  'Store code': 'รหัสร้าน',
+  'Floor': 'ชั้น',
+  'Location': 'ที่ตั้ง',
+  'e.g. Asiatique, Bangkok': 'เช่น เอเชียทีค กรุงเทพฯ',
+  'Save branch': 'บันทึกสาขา',
+  'POS devices': 'เครื่องขาย',
+  'Open pairing screen': 'เปิดหน้าจับคู่อุปกรณ์',
+  'Pairing code': 'รหัสจับคู่',
+  'Link device': 'เชื่อมต่ออุปกรณ์',
+  'Remove branch': 'ลบสาขา',
+  'Remove branch?': 'ลบสาขาหรือไม่?',
+  'Removing': 'การลบ',
+  'disconnects its POS devices. Its sales history is kept.': 'จะตัดการเชื่อมต่อเครื่องขายของสาขานั้น ประวัติการขายยังคงอยู่',
+  'Owner password': 'รหัสผ่านเจ้าของร้าน',
+  'Search branches': 'ค้นหาสาขา',
+  'Choose a branch to link the device.': 'เลือกสาขาเพื่อเชื่อมต่ออุปกรณ์',
+  'No matching branches': 'ไม่พบสาขาที่ตรงกัน',
+  'Edit device': 'แก้ไขอุปกรณ์',
+  'Device name': 'ชื่ออุปกรณ์',
+  'New PIN (optional)': 'รหัส PIN ใหม่ (ไม่บังคับ)',
+  'Device updated': 'อัปเดตอุปกรณ์แล้ว',
+  'Disconnect device': 'ยกเลิกการเชื่อมต่ออุปกรณ์',
+  'Device disconnected': 'ยกเลิกการเชื่อมต่ออุปกรณ์แล้ว',
+  'Device role': 'บทบาทของอุปกรณ์',
+  'Cashier': 'พนักงานขาย',
+  'Manager': 'ผู้จัดการ',
+  'Owner': 'เจ้าของร้าน',
+  'Full POS access. Requires the shop owner to sign in before unlocking.': 'เข้าถึงระบบขายได้ทั้งหมด เจ้าของร้านต้องเข้าสู่ระบบก่อนปลดล็อก',
+  'Operate the POS, view branch reports, and update existing stock.': 'ใช้งานระบบขาย ดูรายงานของสาขา และอัปเดตสต็อกที่มีอยู่',
+  'Take orders and payments and manage open tables.': 'รับออเดอร์ รับชำระเงิน และจัดการโต๊ะที่เปิดอยู่',
   'Available': 'ว่าง', 'Occupied': 'ไม่ว่าง', 'Add table': 'เพิ่มโต๊ะ', 'No tables yet': 'ยังไม่มีโต๊ะ',
   'Table size': 'ขนาดโต๊ะ', 'Square': 'สี่เหลี่ยมจัตุรัส', 'Rectangle': 'สี่เหลี่ยมผืนผ้า', 'Joined squares': 'โต๊ะจัตุรัสต่อกัน',
   'Chair layout': 'การจัดเก้าอี้', 'Top': 'ด้านบน', 'Right': 'ด้านขวา', 'Bottom': 'ด้านล่าง', 'Left': 'ด้านซ้าย',
@@ -248,7 +289,6 @@ export const thai: Record<string, string> = {
   'Subscribe': 'สมัครใช้งาน',
   "You'll be taken to Stripe's secure checkout. OPOS never sees your card details.": 'ระบบจะพาไปหน้าชำระเงินที่ปลอดภัยของ Stripe OPOS ไม่เห็นข้อมูลบัตรของคุณครับ',
   'Not now': 'ไว้ทีหลัง',
-  'Back to Settings': 'กลับไปตั้งค่า',
   "You're subscribed": 'สมัครใช้งานเรียบร้อยแล้ว',
   'Thanks! Your plan is active. It can take a few seconds to show up in Settings.': 'ขอบคุณครับ แพ็กเกจของคุณเปิดใช้งานแล้ว อาจใช้เวลาสักครู่กว่าจะแสดงในหน้าตั้งค่า',
   'Confirming your payment…': 'กำลังยืนยันการชำระเงิน…',
@@ -257,7 +297,6 @@ export const thai: Record<string, string> = {
   'View billing': 'ดูการชำระเงิน',
   'Checkout cancelled': 'ยกเลิกการชำระเงินแล้ว',
   "You haven't been charged. You can subscribe whenever you're ready.": 'ยังไม่มีการตัดเงินครับ พร้อมเมื่อไหร่ค่อยสมัครได้เลย',
-  'Try again': 'ลองอีกครั้ง',
   'Manage billing': 'จัดการการชำระเงิน',
   'Update payment': 'อัปเดตการชำระเงิน',
   'View plans': 'ดูแพ็กเกจ',
@@ -312,6 +351,17 @@ const originalText = new WeakMap<Text, string>()
 const originalAttributes = new WeakMap<Element, Map<string, string>>()
 const attributes = ['aria-label', 'placeholder', 'title', 'alt'] as const
 
+const shortDateOptions: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }
+
+export function dateLocale(language: Language) {
+  // Buddhist calendar. Switch to th-TH-u-ca-gregory for Gregorian years.
+  return language === 'th' ? 'th-TH' : 'en-US'
+}
+
+export function formatDate(value: string | number | Date, language: Language) {
+  return new Intl.DateTimeFormat(dateLocale(language), shortDateOptions).format(new Date(value))
+}
+
 export function translate(value: string) {
   const match = /^(\s*)(.*?)(\s*)$/s.exec(value)
   if (!match) return value
@@ -320,6 +370,8 @@ export function translate(value: string) {
       .replace(/^(\d+) seats$/, '$1 ที่นั่ง')
       .replace(/^(\d+) new items? · (\d+) skipped$/, 'ใหม่ $1 รายการ · ข้าม $2 รายการ')
       .replace(/^Add (\d+) items?$/, 'เพิ่ม $1 รายการ')
+      .replace(/^Payment method (\d+)$/, 'วิธีชำระเงินที่ $1')
+      .replace(/^Remove payment method (\d+)$/, 'ลบวิธีชำระเงินที่ $1')
   return match[1] + translated + match[3]
 }
 

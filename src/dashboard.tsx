@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { ChevronRight, Download, Plus, SquarePen, Trash2 } from 'lucide-react'
 import { summarizeFinance, financeCsv, financeDay, type CostProduct, type CostSale, type Expense, type ExpenseInput, type ProfitOrder } from '@/finance'
+import { formatDate, type Language } from '@/language'
 import type { StockItem } from '@/stock'
 import { PillSelector } from '@/category-selector'
 import { Button } from '@/components/ui/button'
@@ -20,7 +21,8 @@ function CostStatus({ cost, estimated }: { cost: number | null; estimated: boole
   return <span className="block text-xs text-muted-foreground">{cost === null ? 'Missing costs' : 'Estimated'}</span>
 }
 
-export function DashboardPage({ sales, products, stock, expenses, from, to, datePicker, onSaveExpense, onDeleteExpense }: {
+export function DashboardPage({ sales, products, stock, expenses, from, to, language, datePicker, onSaveExpense, onDeleteExpense }: {
+  language: Language
   sales: CostSale[]
   products: CostProduct[]
   stock: StockItem[]
@@ -102,7 +104,7 @@ export function DashboardPage({ sales, products, stock, expenses, from, to, date
       <TableHeader><TableRow><TableHead className="first:pl-inset">Order</TableHead><TableHead>Date</TableHead><TableHead className="text-right">Net sales</TableHead><TableHead className="text-right">Ingredient cost</TableHead><TableHead className="text-right">Gross profit</TableHead><TableHead className="text-right last:pr-inset">Margin</TableHead></TableRow></TableHeader>
       <TableBody>{orders.map(order => <TableRow key={order.sale.id}>
         <TableCell className="first:pl-inset"><button className="inline-flex items-center gap-1 font-medium text-primary-ink hover:underline" onClick={() => { setMenuId(null); setOrderId(order.sale.id) }}>#{order.sale.id}<ChevronRight className="size-4" /></button></TableCell>
-        <TableCell className="whitespace-nowrap">{new Date(order.sale.date).toLocaleString()}</TableCell>
+        <TableCell className="whitespace-nowrap">{formatDate(order.sale.date, language)}</TableCell>
         <TableCell className="text-right">{money(order.revenue)}</TableCell>
         <TableCell className="text-right">{money(order.cost)}<CostStatus cost={order.cost} estimated={order.estimated} /></TableCell>
         <TableCell className={`text-right ${order.profit !== null && order.profit < 0 ? 'text-destructive' : ''}`}>{money(order.profit)}</TableCell>
@@ -146,7 +148,7 @@ export function DashboardPage({ sales, products, stock, expenses, from, to, date
     <Dialog open={!!order} onOpenChange={open => { if (!open) setOrderId(null) }}>
       <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-24pt)] overflow-y-auto sm:max-w-3xl">
         <DialogHeader><DialogTitle><span>Order</span> #{order?.sale.id}</DialogTitle></DialogHeader>
-        {order && <><p className="text-sm text-muted-foreground">{new Date(order.sale.date).toLocaleString()}</p><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Item</TableHead><TableHead className="text-right">Net sales</TableHead><TableHead className="text-right">Ingredient cost</TableHead><TableHead className="text-right">Gross profit</TableHead></TableRow></TableHeader><TableBody>{order.lines.map((line, index) => <TableRow key={index}><TableCell><span translate="no">{line.quantity} × {line.name}</span><span className="block text-xs text-muted-foreground" translate="no">{order.sale.items[index].addons?.map(addon => addon.name).join(', ')}</span></TableCell><TableCell className="text-right">{money(line.revenue)}</TableCell><TableCell className="text-right">{money(line.cost)}<CostStatus cost={line.cost} estimated={line.estimated} /></TableCell><TableCell className="text-right">{money(line.profit)}</TableCell></TableRow>)}</TableBody></Table></div><div className="flex justify-between font-semibold"><span>Gross profit</span><span>{money(order.profit)}</span></div></>}
+        {order && <><p className="text-sm text-muted-foreground">{formatDate(order.sale.date, language)}</p><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Item</TableHead><TableHead className="text-right">Net sales</TableHead><TableHead className="text-right">Ingredient cost</TableHead><TableHead className="text-right">Gross profit</TableHead></TableRow></TableHeader><TableBody>{order.lines.map((line, index) => <TableRow key={index}><TableCell><span translate="no">{line.quantity} × {line.name}</span><span className="block text-xs text-muted-foreground" translate="no">{order.sale.items[index].addons?.map(addon => addon.name).join(', ')}</span></TableCell><TableCell className="text-right">{money(line.revenue)}</TableCell><TableCell className="text-right">{money(line.cost)}<CostStatus cost={line.cost} estimated={line.estimated} /></TableCell><TableCell className="text-right">{money(line.profit)}</TableCell></TableRow>)}</TableBody></Table></div><div className="flex justify-between font-semibold"><span>Gross profit</span><span>{money(order.profit)}</span></div></>}
       </DialogContent>
     </Dialog>
     <Dialog open={!!menu} onOpenChange={open => { if (!open) setMenuId(null) }}>

@@ -1102,7 +1102,7 @@ export function App() {
             <section className="min-w-0">
               {billingLocked ? <BillingLock request={api} onSignOut={logout} /> : <>
               {tab === 'tables' && restaurantEnabled && <TablesPage registerMode={!ownerAccess} tables={tables} grid={tableGrid} request={api} refresh={refresh} openOrder={openTableOrder} canOpenOrder={canOpenTableOrder} transferOrder={transferTableOrder} onGuestUpdated={(table, previousVersion) => { if (activeTableId === table.id && activeTableVersion === previousVersion) setActiveTableVersion(table.version) }} itemName={id => products.find(product => product.id === id)?.name || `Product #${id}`} lineTotal={lineTotal} onError={error} />}
-              {tab === 'overview' && <DashboardPage sales={activeSales} products={products} stock={stock} expenses={expenses} from={reportFrom} to={reportTo} datePicker={reportDatePicker}
+              {tab === 'overview' && <DashboardPage language={language} sales={activeSales} products={products} stock={stock} expenses={expenses} from={reportFrom} to={reportTo} datePicker={reportDatePicker}
                 onSaveExpense={async (id, input) => {
                   await api(id === null ? 'expenses' : `expenses/${id}`, id === null ? 'POST' : 'PUT', input)
                   await refresh()
