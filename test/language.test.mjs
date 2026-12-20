@@ -10,6 +10,7 @@ test('Thai UI labels translate without changing customer product names', () => {
 
 test('Thai POS basket, checkout, and sale copy translate dynamic labels', () => {
   assert.equal(translate('Basket'), 'ตะกร้า')
+  assert.equal(translate('Close basket'), 'ปิดตะกร้า')
   assert.equal(translate('Clear basket'), 'ล้างตะกร้า')
   assert.equal(translate('Basket cleared'), 'ล้างตะกร้าแล้ว')
   assert.equal(translate('Undo'), 'เลิกทำ')

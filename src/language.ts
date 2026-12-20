@@ -139,7 +139,7 @@ export const thai: Record<string, string> = {
   'Preview': 'ตัวอย่าง', 'Remove product?': 'ลบสินค้าหรือไม่?',
   'The product will leave the catalog. Past sales remain available.': 'สินค้าจะถูกลบจากเมนู แต่ประวัติการขายยังอยู่',
   'It will no longer appear at checkout. Past sales remain available.': 'สินค้าจะไม่ปรากฏตอนขาย แต่ประวัติการขายยังอยู่',
-  'Clear': 'ล้าง', 'Clear basket': 'ล้างตะกร้า', 'Basket cleared': 'ล้างตะกร้าแล้ว', 'Undo': 'เลิกทำ', 'Basket': 'ตะกร้า', 'No add-ons': 'ไม่มีของเพิ่ม', 'No items added yet': 'ยังไม่มีสินค้าในตะกร้า',
+  'Clear': 'ล้าง', 'Clear basket': 'ล้างตะกร้า', 'Basket cleared': 'ล้างตะกร้าแล้ว', 'Undo': 'เลิกทำ', 'Basket': 'ตะกร้า', 'Close basket': 'ปิดตะกร้า', 'Open basket': 'เปิดตะกร้า', 'No add-ons': 'ไม่มีของเพิ่ม', 'No items added yet': 'ยังไม่มีสินค้าในตะกร้า',
   'Select a product to start this sale.': 'เลือกสินค้าเพื่อเริ่มขาย', 'Subtotal': 'ยอดก่อนส่วนลด',
   'Total': 'รวม', 'Update order': 'อัปเดตรายการ', 'Checkout': 'ชำระเงิน',
   'Choose any add-ons for this item.': 'เลือกของเพิ่มสำหรับสินค้านี้',
