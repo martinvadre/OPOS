@@ -1,0 +1,15 @@
+{
+  "screen:pos": "POS",
+  "screen:tables": "Tables",
+  "screen:reports": "Reports",
+  "screen:inventory": "Menu",
+  "screen:stock": "Stock",
+  "screen:dashboard": "Promotions",
+  "screen:overview": "Dashboard",
+  "screen:settings": "Settings",
+  "button:checkout": "Checkout",
+  "button:add-product": "Add product",
+  "button:edit-product": "Edit product",
+  "button:refresh-report": "Refresh report",
+  "button:export-sales": "Download sales CSV"
+}

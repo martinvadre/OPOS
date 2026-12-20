@@ -1,4 +1,4 @@
-const { ownerRoute, normalizeCode, redeemCode, activityType, recordActivity, accountPageSize, publicAccount } = require('./platform');
+const { ownerRoute, normalizeCode, redeemCode, activityType, recordActivity, validUsageEvent, accountPageSize, publicAccount, platformShopDetails, shopPublicIdentifiers } = require('./platform');
 const { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, pairedRegisterAccount, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute } = require('./registers');
 const { expenseMutation } = require('./expenses');
 const { normalizeEmail, sessionCookie, sessionToken, selectedProfile, browserSessions, signInCookies, sessionDuration, sessionRenewalWindow } = require('./session-cookie');
@@ -119,6 +119,24 @@ for (const id of accountDirectories.keys()) {
   if (!Array.isArray(shop.products) || !Array.isArray(shop.sales)) throw new Error('Invalid data file');
   shops.set(id, shop);
 }
+const assignedPublicIds = new Set([...shops.values()].flatMap(shop => Object.values(shop.publicIdentifiers || {})));
+function allocatePublicId() {
+  let id;
+  do { id = crypto.randomBytes(6).toString('hex').toUpperCase(); } while (assignedPublicIds.has(id));
+  assignedPublicIds.add(id);
+  return id;
+}
+function identifiers(id, branchIds) {
+  const shop = shops.get(id);
+  const scopes = ['', ...branchIds];
+  const ids = { ...shop.publicIdentifiers };
+  const missing = scopes.filter(scope => !Object.hasOwn(ids, scope) || /^[SB]-[A-F0-9]{10}$/.test(ids[scope]));
+  if (missing.length) {
+    for (const scope of missing) ids[scope] = allocatePublicId();
+    saveShop(id, { ...shop, publicIdentifiers: ids });
+  }
+  return shopPublicIdentifiers(Object.fromEntries(scopes.map(scope => [scope, ids[scope]])));
+}
 function saveShop(id, next) {
   writeFile(accountFile(id, 'pos-data.json'), JSON.stringify(next, null, 2) + '\n');
   shops.set(id, next);
@@ -130,9 +148,26 @@ const suspended = id => shops.get(id)?.platformSuspended === true;
 const platform = {
   accounts(term, page) {
     const search = term.toLowerCase();
-    const accounts = [...shops].sort(([a], [b]) => b - a).map(([id, shop]) => publicAccount(id, credentials(id), shop))
-      .filter(account => [account.name, account.username, account.email, String(account.id)].some(value => value.toLowerCase().includes(search)));
+    const accounts = [...shops].sort(([a], [b]) => b - a).map(([id]) => {
+      identifiers(id, []);
+      return publicAccount(id, credentials(id), shops.get(id));
+    })
+      .filter(account => account.storePublicId.toLowerCase() === search || [account.name, account.username, account.email, String(account.id)].some(value => value.toLowerCase().includes(search)));
     return { accounts: accounts.slice(page * accountPageSize, (page + 1) * accountPageSize), hasNext: accounts.length > (page + 1) * accountPageSize, billingEnabled: billingConfig().enabled };
+  },
+  shop(id) {
+    const shop = shops.get(id);
+    if (!shop) return;
+    const details = platformShopDetails(shop);
+    return { ...details, ...identifiers(id, details.branches.map(branch => branch.id)) };
+  },
+  editShop(id, change) {
+    const current = shops.get(id);
+    if (!current) return { status: 404, value: { error: 'Account not found' } };
+    const shop = structuredClone(current);
+    const result = change(shop);
+    if (result.save) saveShop(id, shop);
+    return result;
   },
   suspend(id, value) {
     if (!shops.has(id)) return false;
@@ -290,7 +325,7 @@ async function handler(req, res) {
     const accountId = Math.max(...accountDirectories.keys()) + 1;
     const token = crypto.randomBytes(32).toString('hex');
     const issued = createVerification(email);
-    const shop = { products: [], sales: [], promotions: [] };
+    const shop = { products: [], sales: [], promotions: [], publicIdentifiers: { '': allocatePublicId(), main: allocatePublicId() } };
     recordActivity(shop, 'signup');
     fs.mkdirSync(accountsDir, { recursive: true, mode: 0o700 });
     const temporary = fs.mkdtempSync(path.join(accountsDir, '.signup-'));
@@ -407,8 +442,19 @@ async function handler(req, res) {
     if (saleBlockedByVerification(credentials(accountId)) && req.method === 'POST' && (route === 'sales' || route === 'registers/approve')) {
       return send(res, 403, { error: 'Verify your email to continue' });
     }
+    if (route === 'usage' && req.method === 'POST') {
+      const { event } = requestBody;
+      if (!validUsageEvent(event)) return send(res, 400, { error: 'Unknown usage event' });
+      const next = { ...shop, platformActivity: { ...shop.platformActivity } };
+      recordActivity(next, event);
+      saveShop(accountId, next);
+      return send(res, 200, { ok: true });
+    }
     if (!register && route === 'platform-offers') {
-      if (req.method === 'GET') return send(res, 200, { offers: shop.platformOffers || [] });
+      if (req.method === 'GET') return send(res, 200, {
+        offers: shop.platformOffers || [],
+        grants: (shop.platformGrants || []).filter(offer => offer.branchId === null || offer.branchId === branchId),
+      });
       if (req.method === 'POST') {
         const code = normalizeCode(requestBody.code);
         if (!code) return send(res, 400, { error: 'Enter a valid OPOS code' });
@@ -430,7 +476,10 @@ async function handler(req, res) {
         if (result.save) saveShop(accountId, next);
         return send(res, result.status, result.value);
       }
-      if (route === 'shop' && req.method === 'GET') return send(res, 200, shopOverview(shop));
+      if (route === 'shop' && req.method === 'GET') {
+        const overview = shopOverview(shop);
+        return send(res, 200, { ...overview, ...identifiers(accountId, overview.branches.map(branch => branch.id)) });
+      }
       if (route === 'shop' && req.method === 'PUT') {
         const next = structuredClone(shop);
         const result = renameShop(next, requestBody.name);
@@ -712,12 +761,12 @@ async function handler(req, res) {
     return send(res, 404, { error: 'Not found' });
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Method not allowed' });
-  if (['/', '/index.html', '/admin', '/admin/'].includes(url.pathname)) {
-    const destination = url.pathname.startsWith('/admin') ? '/manage' : '/pos';
+  if (['/admin', '/admin/'].includes(url.pathname)) {
+    const destination = '/manage';
     res.writeHead(307, { Location: destination + url.search, 'Cache-Control': 'no-store' });
     return res.end();
   }
-  const file = ['/manage', '/manage/', '/pos', '/pos/', '/owner', '/owner/', '/verify-email', '/verify-email/'].includes(url.pathname) ? 'index.html' : url.pathname === '/robots.txt' || url.pathname === '/sitemap.xml' ? url.pathname.slice(1) : /^\/assets\/[\w.-]+$/.test(url.pathname) ? url.pathname.slice(1) : null;
+  const file = ['/', '/index.html', '/manage', '/manage/', '/pos', '/pos/', '/owner', '/owner/', '/verify-email', '/verify-email/'].includes(url.pathname) ? 'index.html' : url.pathname === '/robots.txt' || url.pathname === '/sitemap.xml' ? url.pathname.slice(1) : /^\/assets\/[\w.-]+$/.test(url.pathname) ? url.pathname.slice(1) : null;
   if (!file || !fs.existsSync(path.join(distDir, file))) return send(res, 404, { error: 'Not found' });
   res.writeHead(200, { 'Content-Type': types[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   fs.createReadStream(path.join(distDir, file)).pipe(res);

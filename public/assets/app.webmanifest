@@ -2,7 +2,7 @@
   "id": "/",
   "name": "OPOS",
   "short_name": "OPOS",
-  "start_url": "/",
+  "start_url": "/pos",
   "scope": "/",
   "display": "standalone",
   "background_color": "#f6f8fc",

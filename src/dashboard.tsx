@@ -14,7 +14,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 const money = (value: number | null) => value === null ? '—' : new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' }).format(value / 100)
 const margin = (profit: number | null, revenue: number) => profit === null || !revenue ? '—' : (profit / revenue * 100).toFixed(1) + '%'
-const cardClass = 'gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border'
+const cardClass = 'gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm'
 
 function CostStatus({ cost, estimated }: { cost: number | null; estimated: boolean }) {
   if (cost !== null && !estimated) return null
@@ -148,7 +148,7 @@ export function DashboardPage({ sales, products, stock, expenses, from, to, lang
     <Dialog open={!!order} onOpenChange={open => { if (!open) setOrderId(null) }}>
       <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-24pt)] overflow-y-auto sm:max-w-3xl">
         <DialogHeader><DialogTitle><span>Order</span> #{order?.sale.id}</DialogTitle></DialogHeader>
-        {order && <><p className="text-sm text-muted-foreground">{formatDate(order.sale.date, language)}</p><div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Item</TableHead><TableHead className="text-right">Net sales</TableHead><TableHead className="text-right">Ingredient cost</TableHead><TableHead className="text-right">Gross profit</TableHead></TableRow></TableHeader><TableBody>{order.lines.map((line, index) => <TableRow key={index}><TableCell><span translate="no">{line.quantity} × {line.name}</span><span className="block text-xs text-muted-foreground" translate="no">{order.sale.items[index].addons?.map(addon => addon.name).join(', ')}</span></TableCell><TableCell className="text-right">{money(line.revenue)}</TableCell><TableCell className="text-right">{money(line.cost)}<CostStatus cost={line.cost} estimated={line.estimated} /></TableCell><TableCell className="text-right">{money(line.profit)}</TableCell></TableRow>)}</TableBody></Table></div><div className="flex justify-between font-semibold"><span>Gross profit</span><span>{money(order.profit)}</span></div></>}
+        {order && <><p className="text-sm text-muted-foreground">{formatDate(order.sale.date, language)}</p><div className="overflow-x-auto"><Table className="[--table-separator-inset:0px]"><TableHeader><TableRow><TableHead>Item</TableHead><TableHead className="text-right">Net sales</TableHead><TableHead className="text-right">Ingredient cost</TableHead><TableHead className="text-right">Gross profit</TableHead></TableRow></TableHeader><TableBody>{order.lines.map((line, index) => <TableRow key={index}><TableCell><span translate="no">{line.quantity} × {line.name}</span><span className="block text-xs text-muted-foreground" translate="no">{order.sale.items[index].addons?.map(addon => addon.name).join(', ')}</span></TableCell><TableCell className="text-right">{money(line.revenue)}</TableCell><TableCell className="text-right">{money(line.cost)}<CostStatus cost={line.cost} estimated={line.estimated} /></TableCell><TableCell className="text-right">{money(line.profit)}</TableCell></TableRow>)}</TableBody></Table></div><div className="flex justify-between font-semibold"><span>Gross profit</span><span>{money(order.profit)}</span></div></>}
       </DialogContent>
     </Dialog>
     <Dialog open={!!menu} onOpenChange={open => { if (!open) setMenuId(null) }}>

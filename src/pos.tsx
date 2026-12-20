@@ -2,7 +2,8 @@ import { platformActivityNotice } from './platform-offers'
 import { BillingBanner, BillingCard, BillingLock, BillingResult, PlanPicker, type ShopBilling } from './billing-ui'
 import { ShopSwitcher, type ShopProfile } from '@/shop-switcher'
 import { RegisterAccess, ShopManagement, type DeviceRole } from '@/register-access'
-import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import type shopUsage from '../shop-usage.json'
 import { RefreshCw } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { Ellipsis, LayoutDashboard, CircleCheck, CircleAlert, ArrowUp, ArrowDown, ArrowUpDown, Delete, Utensils, CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronLeft, ChevronRight, ConciergeBell, Download, Eye, EyeOff, TicketPercent, LogOut, Package, Boxes, Plus, Settings, ShoppingCart, SquarePen, Trash2, Minus, X } from 'lucide-react'
@@ -48,6 +49,7 @@ type EffectForm = { type: PromotionEffect['type'] | 'none'; value: string; addon
 const emptyPromotionEffects = (): EffectForm[] => [{ type: 'fixed', value: '', addonName: '' }, { type: 'none', value: '', addonName: '' }]
 const effectToForm = (effect: PromotionEffect): EffectForm => effect.type === 'buy_two_get_one' ? { type: effect.type, value: '', addonName: '' } : effect.type === 'free_addon' ? { type: effect.type, value: '', addonName: effect.addonName } : { type: effect.type, value: effect.type === 'fixed' ? (effect.value / 100).toFixed(2) : String(effect.value), addonName: '' }
 const promotionTypeLabels: Record<EffectForm['type'], string> = { none: 'None', fixed: 'Baht off', percent: 'Percent off', free_addon: 'Free add-on', buy_two_get_one: 'Buy 2, get 1 free' }
+
 function fitProductEditorToViewport(dialog: HTMLDivElement | null) {
   const viewport = window.visualViewport
   if (!dialog || !viewport || !matchMedia('(any-pointer: coarse)').matches) return
@@ -195,7 +197,6 @@ export function App() {
   const currentBranchId = registerMode ? deviceBranchId : branchId
   const canEditCatalog = ownerAccess && currentBranchId === 'main'
   const [authMode, setAuthMode] = useState<'signin' | 'signup'>(() => new URLSearchParams(location.search).has('new-store') ? 'signup' : 'signin')
-  const [showStatusText, setShowStatusText] = useState(true)
   const [password, setPassword] = useState('')
   const [signupConfirm, setSignupConfirm] = useState('')
   const [acceptedTerms, setAcceptedTerms] = useState(false)
@@ -241,6 +242,23 @@ export function App() {
     return saved === 'overview' || saved === 'dashboard' || saved === 'inventory' || saved === 'stock' || saved === 'tables' || saved === 'reports' || saved === 'settings' ? saved : 'pos'
   })
   const [reportView, setReportView] = useState<'sales' | 'menu' | null>(() => { const saved = localStorage.getItem('iaun-report-view'); return saved === 'sales' || saved === 'menu' ? saved : null })
+  const lastUsageScreen = useRef<string | null>(null)
+  const recordUsage = useCallback((event: keyof typeof shopUsage) => {
+    const route = registerMode ? 'register/usage' : 'usage'
+    void request(route, 'POST', { event }, registerMode ? undefined : branchId, registerMode ? undefined : profileSelection.current)
+      .catch(() => {})
+  }, [branchId, registerMode])
+
+  useEffect(() => {
+    if (!authenticated || accountId === null) {
+      lastUsageScreen.current = null
+      return
+    }
+    const screen = `${accountId}:${tab}`
+    if (lastUsageScreen.current === screen) return
+    lastUsageScreen.current = screen
+    recordUsage(`screen:${tab}`)
+  }, [accountId, authenticated, recordUsage, tab])
   const [search, setSearch] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
   const [menuSort, setMenuSort] = useState<{ key: 'name' | 'category' | 'priority'; direction: 'asc' | 'desc' }>({ key: 'priority', direction: 'asc' })
@@ -350,13 +368,6 @@ export function App() {
     }
   }, [today])
   useEffect(() => { if (accountId !== null && activeTableId === null) localStorage.setItem(`iaun-cart:${accountId}`, JSON.stringify(cart)) }, [cart, accountId, activeTableId])
-  useEffect(() => {
-    if (!authenticated) return
-    setShowStatusText(true)
-    const timer = window.setTimeout(() => setShowStatusText(false), 3000)
-    return () => window.clearTimeout(timer)
-  }, [authenticated])
-
   async function refresh() {
     const state = await api<{ accountId?: number; branchId?: string; branchName?: string; registerName?: string; registerId?: string; registerRole?: DeviceRole; promptpayEnabled?: boolean; promptpayConfigured?: boolean; manualPayments?: string[]; restaurantEnabled?: boolean; tables?: DiningTable[]; tableGrid?: TableGrid; stock?: StockItem[]; expenses?: Expense[]; products: Product[]; sales: Sale[]; promotions: Promotion[]; billing?: ShopBilling }>('state')
     const ownerId = state.accountId ?? 1
@@ -398,6 +409,7 @@ export function App() {
     setAuthenticated(true)
   }
   async function refreshReport() {
+    recordUsage('button:refresh-report')
     setReportRefreshing(true)
     setReportRefreshFailed(false)
     try {
@@ -708,6 +720,7 @@ export function App() {
     finally { setBusy(false) }
   }
   async function prepareCheckout() {
+    recordUsage('button:checkout')
     setBusy(true)
     try { if (activeTableId !== null) await saveTableOrder(); setPayment('cash'); setReceived(''); setCheckout(true) }
     catch (cause) { error(cause); await refresh().catch(() => {}) }
@@ -802,12 +815,14 @@ export function App() {
     { label: '14 days', from: shiftDate(today, -13), to: today },
   ]
   function exportReport() {
+    recordUsage('button:export-sales')
     const escape = (value: string | number) => { const text = String(value); const safe = /^[=+\-@]/.test(text) ? `'${text}` : text; return `"${safe.replaceAll('"', '""')}"` }
     const rows = [['Date', 'Sale', 'Items', 'Subtotal (THB)', 'Discount (THB)', 'Total (THB)', 'Payment', 'Status'], ...sortedSales.filter(sale => !sale.voidedAt).map(sale => [sale.date, sale.id, sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join('; '), ((sale.total + (sale.discount || 0)) / 100).toFixed(2), ((sale.discount || 0) / 100).toFixed(2), (sale.total / 100).toFixed(2), paymentLabel(sale.payment), sale.editedAt ? 'Edited' : ''])]
     const blob = new Blob(['\uFEFF', rows.map(row => row.map(escape).join(',')).join('\r\n')], { type: 'text/csv;charset=utf-8' })
     const link = document.createElement('a'); link.href = URL.createObjectURL(blob); link.download = `opos-sales-${reportFrom}-to-${reportTo}.csv`; link.click(); URL.revokeObjectURL(link.href)
   }
   function openProduct(product?: Product) {
+    recordUsage(product ? 'button:edit-product' : 'button:add-product')
     setProductError('')
     setConfirmLeaveProduct(false)
     setEditingId(product?.id ?? null)
@@ -1024,7 +1039,7 @@ export function App() {
   )
   if (!authenticated && registerMode) return <RegisterAccess request={api} onUnlock={refresh} />
   if (!authenticated) return (
-    <div className="grid min-h-svh place-items-center bg-muted p-5">
+    <div className="grid min-h-svh place-items-center bg-app-background p-5">
       <Card className="w-full max-w-sm border-0 bg-background shadow-sm">
         <CardHeader className="items-center text-center">
           <span role="img" aria-label="OPOS" className="mx-auto mb-3 size-16 bg-primary mask-[url(/assets/opos-sidebar.png)] mask-contain mask-center mask-no-repeat" />
@@ -1084,7 +1099,6 @@ export function App() {
       <header className="pointer-events-auto fixed inset-x-0 top-0 z-40 flex h-16 items-center border-b border-border bg-sidebar pl-2 pr-inset text-sidebar-foreground md:hidden">
         <SidebarTrigger className="size-10 shrink-0 rounded-lg text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&_svg]:!size-6" />
         <span className="ml-2 text-xl font-extrabold tracking-[-.04em] text-sidebar-foreground">OPOS</span>
-        <span className="ml-auto flex items-center gap-2 text-xs font-medium text-muted-foreground" role="status" aria-label="Register ready">{showStatusText && <span aria-hidden="true">Register ready</span>}<span aria-hidden="true" className="size-2 rounded-full bg-emerald-400" /></span>
       </header>
       <Sidebar className="!top-16 !bottom-0 !h-auto border-sidebar-border bg-sidebar text-sidebar-foreground md:!top-0">
         <SidebarContent className="pt-4 md:pt-3">
@@ -1121,7 +1135,7 @@ export function App() {
           </div>
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset className={`min-h-dvh min-w-0 bg-[#f6f8fc] pt-16 ${tab === 'pos' ? 'pb-[calc(152px+env(safe-area-inset-bottom))]' : 'pb-[calc(64px+env(safe-area-inset-bottom))]'} md:py-0`}>
+      <SidebarInset className={`min-h-dvh min-w-0 bg-app-background pt-16 ${tab === 'pos' ? 'pb-[calc(152px+env(safe-area-inset-bottom))]' : 'pb-[calc(64px+env(safe-area-inset-bottom))]'} md:py-0`}>
         {billing?.enabled && !registerMode && <BillingBanner billing={billing} request={api} />}
         <div className="mx-auto w-full max-w-[1080pt] p-inset">
           {notification}
@@ -1163,7 +1177,7 @@ export function App() {
                       </div>
                       {promotions.some(promotion => promotion.id === editingPromotionId && promotion.productIds && promotion.categories == null) && <p className="text-xs text-muted-foreground lg:col-span-3">Saving switches this promotion from selected items to the selected categories.</p>}
                 </form></CardContent></Card>
-                <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border"><CardContent className="px-0">{promotions.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Promotion</TableHead><TableHead>Discount</TableHead><TableHead>Uses</TableHead><TableHead>Applies to</TableHead><TableHead className="text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader><TableBody>{promotions.map(promotion => <TableRow key={promotion.id}><TableCell className="font-medium first:pl-inset"><span translate="no">{promotion.name}</span>{promotion.hidden && <span className="ml-2 text-xs font-normal text-muted-foreground">Hidden</span>}</TableCell><TableCell>{effectsOf(promotion).map(effectLabel).join(' + ')}</TableCell><TableCell><div className="whitespace-nowrap"><span>{promotion.usedCount || 0}</span><span className="text-muted-foreground"> / {promotion.usageLimit ?? 'Unlimited'}</span></div>{promotion.usageLimit != null && <span className="text-xs text-muted-foreground">{Math.max(0, promotion.usageLimit - (promotion.usedCount || 0))} <span>remaining</span></span>}</TableCell><TableCell>{promotion.categories ? promotion.categories.map(category => category || 'Uncategorized').join(', ') : promotion.productIds ? 'Selected items (previous scope)' : 'All categories'}</TableCell><TableCell className="text-right last:pr-inset"><div className="flex justify-end gap-2"><Button variant="ghost" size="icon-sm" className={`rounded-full ${promotion.hidden ? "text-muted-foreground hover:text-muted-foreground" : "text-primary-ink hover:text-primary-ink"}`} aria-label={`${promotion.hidden ? "Show" : "Hide"} ${promotion.name}`} onClick={() => togglePromotion(promotion)}>{promotion.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Edit ${promotion.name}`} onClick={() => editPromotion(promotion)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${promotion.name}`} onClick={() => setDeletingPromotionId(promotion.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody></Table> : <p className="p-inset text-sm text-muted-foreground">No promotions yet.</p>}</CardContent></Card>
+                <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm"><CardContent className="px-0">{promotions.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Promotion</TableHead><TableHead>Discount</TableHead><TableHead>Uses</TableHead><TableHead>Applies to</TableHead><TableHead className="text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader><TableBody>{promotions.map(promotion => <TableRow key={promotion.id}><TableCell className="font-medium first:pl-inset"><span translate="no">{promotion.name}</span>{promotion.hidden && <span className="ml-2 text-xs font-normal text-muted-foreground">Hidden</span>}</TableCell><TableCell>{effectsOf(promotion).map(effectLabel).join(' + ')}</TableCell><TableCell><div className="whitespace-nowrap"><span>{promotion.usedCount || 0}</span><span className="text-muted-foreground"> / {promotion.usageLimit ?? 'Unlimited'}</span></div>{promotion.usageLimit != null && <span className="text-xs text-muted-foreground">{Math.max(0, promotion.usageLimit - (promotion.usedCount || 0))} <span>remaining</span></span>}</TableCell><TableCell>{promotion.categories ? promotion.categories.map(category => category || 'Uncategorized').join(', ') : promotion.productIds ? 'Selected items (previous scope)' : 'All categories'}</TableCell><TableCell className="text-right last:pr-inset"><div className="flex justify-end gap-2"><Button variant="ghost" size="icon-sm" className={`rounded-full ${promotion.hidden ? "text-muted-foreground hover:text-muted-foreground" : "text-primary-ink hover:text-primary-ink"}`} aria-label={`${promotion.hidden ? "Show" : "Hide"} ${promotion.name}`} onClick={() => togglePromotion(promotion)}>{promotion.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Edit ${promotion.name}`} onClick={() => editPromotion(promotion)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${promotion.name}`} onClick={() => setDeletingPromotionId(promotion.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody></Table> : <p className="p-inset text-sm text-muted-foreground">No promotions yet.</p>}</CardContent></Card>
               </>}
               {tab === 'pos' && <>
                 <div className="mb-inset grid min-h-[calc(var(--radius-card)*2)] grid-cols-2 items-center gap-inset sm:grid-cols-3 lg:grid-cols-4"><div className="col-span-2 flex min-w-0 items-center gap-inset lg:col-span-3"><PageHeading title="POS" />{menuCategories.length > 0 && <CategorySelector categories={visibleCategories} value={selectedCategory} onChange={setSelectedCategory} />}</div><Input aria-label="Search products" placeholder="Search your catalog..." value={search} onChange={event => setSearch(event.target.value)} className="col-span-2 h-[calc(var(--radius-card)*2)] w-full rounded-full border-0 bg-background px-4 sm:col-span-1" /></div>
@@ -1201,7 +1215,7 @@ export function App() {
               }} />}
               {tab === 'inventory' && <>
                 <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] flex-wrap items-center justify-between gap-3"><PageHeading title="Menu" /><div className="flex flex-wrap items-center gap-2"><MenuImport names={products.map(product => product.name)} onError={error} onImport={async csv => { const result = await api<{ added: number; skipped: number }>('products/import', 'POST', { csv }); await refresh(); setNotice({ text: `${result.added} menu ${result.added === 1 ? 'item' : 'items'} added${result.skipped ? ` · ${result.skipped} skipped` : ''}`, error: false }) }} /><Button className="h-[calc(var(--radius-card)*2)] rounded-full has-[>svg]:px-inset" onClick={() => openProduct()}><Plus /> Add product</Button></div></div>
-                {products.length ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border">
+                {products.length ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm">
                   <CardContent className="px-0"><Table><TableHeader><TableRow>{([{ key: 'name', label: 'Product', width: 'w-[24%] first:pl-inset' }, { key: 'category', label: 'Category', width: 'w-[14%]' }, { key: 'priority', label: 'Priority', width: 'w-[14%]' }] as const).map(column => <TableHead key={column.key} className={column.width} aria-sort={menuSort.key === column.key ? menuSort.direction === 'asc' ? 'ascending' : 'descending' : 'none'}><button type="button" className="inline-flex items-center gap-2 rounded-sm py-2 transition-colors hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring" aria-label={`Sort ${column.label.toLowerCase()} ${column.key === 'priority' ? menuSort.key === column.key && menuSort.direction === 'asc' ? 'Low to High' : 'High to Low' : menuSort.key === column.key && menuSort.direction === 'asc' ? 'Z to A' : 'A to Z'}`} onClick={() => sortMenu(column.key)}>{column.label}{menuSort.key !== column.key ? <ArrowUpDown className="size-3.5" aria-hidden="true" /> : menuSort.direction === 'asc' ? <ArrowUp className="size-3.5 text-primary-ink" aria-hidden="true" /> : <ArrowDown className="size-3.5 text-primary-ink" aria-hidden="true" />}</button></TableHead>)}<TableHead className="w-[12%]">Price</TableHead><TableHead className="w-[20%]">Add-ons</TableHead><TableHead className="w-[16%] text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader>
                     <TableBody>{sortedMenu.map(product => <TableRow key={product.id} className={product.hidden ? 'text-muted-foreground' : undefined}><TableCell className="font-medium first:pl-inset"><span translate="no">{product.name}</span>{product.hidden && <span className="ml-2 text-xs font-normal text-muted-foreground">Hidden</span>}</TableCell><TableCell>{product.category || '—'}</TableCell><TableCell>{priorityLabel[product.priority]}</TableCell><TableCell>{money(product.price)}</TableCell><TableCell>{product.addons.length ? product.addons.map(addon => `${addon.name} ${money(addon.price)}`).join(', ') : '—'}</TableCell><TableCell className="text-right last:pr-2"><div className="flex items-center justify-end gap-2"><Button variant="ghost" size="icon-sm" className={`rounded-full ${product.hidden ? 'text-muted-foreground hover:text-muted-foreground' : 'text-primary-ink hover:text-primary-ink'}`} aria-label={`${product.hidden ? 'Show' : 'Hide'} ${product.name}`} onClick={() => api(`products/${product.id}`, 'PATCH', { hidden: !product.hidden }).then(refresh).catch(error)}>{product.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon-sm" className="translate-x-1 rounded-full" aria-label={`Edit ${product.name}`} onClick={() => openProduct(product)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Delete ${product.name}`} onClick={() => setDeletingId(product.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody>
                   </Table></CardContent>
@@ -1231,7 +1245,7 @@ export function App() {
                 {reportView === null ? <>
                   <div className="grid gap-inset sm:grid-cols-2">{([{ view: 'sales', title: 'Sales report' }, { view: 'menu', title: 'Menu report' }] as const).map(({ view, title }) => <button key={view} type="button" onClick={() => setReportView(view)} className="flex items-center gap-2 rounded-card bg-background p-inset text-left shadow-sm transition-shadow hover:shadow-md">{view === 'menu' ? <ConciergeBell className="size-6 shrink-0 text-primary-ink" /> : <ChartNoAxesColumn className="size-6 shrink-0 text-primary-ink" />}<span className="flex h-9 min-w-0 flex-1 items-center gap-2 text-base font-semibold">{title}<ChevronRight className="size-4 shrink-0" /></span></button>)}</div>
                 </> : <>
-                {!validReportRange ? <Alert variant="destructive" className="mb-inset"><AlertDescription>Choose a date range of up to 366 days.</AlertDescription></Alert> : reportView === 'menu' ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border"><CardContent className="px-0">{menuRows.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Menu item</TableHead><TableHead className="text-right">Quantity sold</TableHead><TableHead className="text-right last:pr-inset">Gross sales</TableHead></TableRow></TableHeader><TableBody>{menuRows.map((item, index) => <TableRow key={item.id}><TableCell className="font-medium first:pl-inset" translate="no">{index + 1}. {item.name}</TableCell><TableCell className="text-right">{item.quantity}</TableCell><TableCell className="text-right last:pr-inset">{money(item.gross)}</TableCell></TableRow>)}</TableBody></Table> : <div className="p-inset text-center text-sm text-muted-foreground">No items sold in this date range.</div>}</CardContent></Card> : <>
+                {!validReportRange ? <Alert variant="destructive" className="mb-inset"><AlertDescription>Choose a date range of up to 366 days.</AlertDescription></Alert> : reportView === 'menu' ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm"><CardContent className="px-0">{menuRows.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Menu item</TableHead><TableHead className="text-right">Quantity sold</TableHead><TableHead className="text-right last:pr-inset">Gross sales</TableHead></TableRow></TableHeader><TableBody>{menuRows.map((item, index) => <TableRow key={item.id}><TableCell className="font-medium first:pl-inset" translate="no">{index + 1}. {item.name}</TableCell><TableCell className="text-right">{item.quantity}</TableCell><TableCell className="text-right last:pr-inset">{money(item.gross)}</TableCell></TableRow>)}</TableBody></Table> : <div className="p-inset text-center text-sm text-muted-foreground">No items sold in this date range.</div>}</CardContent></Card> : <>
                 <Card className="mb-inset gap-inset border-0 bg-background p-inset shadow-sm">
                   <CardContent className="space-y-inset px-0">
                     <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-muted-foreground">Total sales</p><strong className="mt-2 block text-4xl font-bold tracking-tight sm:text-5xl">{money(saleSum)}</strong><p className="mt-2 text-sm text-muted-foreground">{changePercent === null ? 'No sales in the previous period' : <><span className={changePercent >= 0 ? 'font-semibold text-emerald-600' : 'font-semibold text-destructive'}>{changePercent >= 0 ? '▲' : '▼'} {Math.abs(changePercent).toFixed(1)}%</span> compared with {priorFrom} – {priorTo}</>}</p></div><Button variant="secondary" size="icon" className="rounded-full" aria-label="Download sales report CSV" onClick={exportReport} disabled={!filteredSales.length}><Download /></Button></div>
@@ -1242,8 +1256,8 @@ export function App() {
                   </CardContent>
                 </Card>
                 <div className="mb-inset flex h-[calc(var(--radius-card)*2)] w-full items-center gap-3"><Input aria-label="Search sales" placeholder="Search items or sale number..." value={reportSearch} onChange={event => setReportSearch(event.target.value)} className="h-full min-w-0 flex-1 rounded-full border-0 bg-background px-4 shadow-sm" /><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button aria-label={`Filter payment: ${paymentFilter === 'all' ? 'All payments' : paymentLabel(paymentFilter)}`} className="h-full rounded-full px-4 shadow-sm">Filter<ChevronDown /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={6} className="z-50 min-w-36 rounded-md bg-background p-1 shadow-md duration-200 ease-linear data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2">{['all', ...paymentTypes].map(type => <DropdownMenu.Item key={type} onSelect={() => setPaymentFilter(type)} className="cursor-pointer rounded-md px-3 py-2 text-sm text-primary-ink outline-none focus:bg-accent" aria-label={`Show ${type === 'all' ? 'all payments' : paymentLabel(type)}`}><span translate={type.startsWith('manual:') ? 'no' : undefined}>{type === 'all' ? 'All payments' : paymentLabel(type)}</span>{paymentFilter === type ? ' ✓' : ''}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
-                {matchingSales.length ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border"><CardContent className="px-0"><Table><TableHeader><TableRow><TableHead className="first:pl-inset">Date</TableHead><TableHead>Items</TableHead><TableHead>Total</TableHead><TableHead className="text-right last:pr-inset" aria-sort={paymentSort === null ? 'none' : paymentSort === 'asc' ? 'ascending' : 'descending'}><button type="button" className="inline-flex items-center gap-2" onClick={() => setPaymentSort(current => current === 'asc' ? 'desc' : 'asc')}>Payment<ArrowUpDown className="size-3.5" /></button></TableHead></TableRow></TableHeader><TableBody>{sortedSales.map(sale => <Fragment key={sale.id}>
-                  <TableRow className={sale.items.length > 1 && renderedSaleId === sale.id ? 'border-b-0' : undefined}>
+                {matchingSales.length ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm"><CardContent className="px-0"><Table><TableHeader><TableRow><TableHead className="first:pl-inset">Date</TableHead><TableHead>Items</TableHead><TableHead>Total</TableHead><TableHead className="text-right last:pr-inset" aria-sort={paymentSort === null ? 'none' : paymentSort === 'asc' ? 'ascending' : 'descending'}><button type="button" className="inline-flex items-center gap-2" onClick={() => setPaymentSort(current => current === 'asc' ? 'desc' : 'asc')}>Payment<ArrowUpDown className="size-3.5" /></button></TableHead></TableRow></TableHeader><TableBody>{sortedSales.map(sale => <Fragment key={sale.id}>
+                  <TableRow hideSeparator={sale.items.length > 1 && renderedSaleId === sale.id}>
                     <TableCell className="first:pl-inset">{new Date(sale.date).toLocaleString(language === 'th' ? 'th-TH' : 'en-GB')}{sale.editedAt && <Badge className="ml-2" variant={sale.voidedAt ? 'destructive' : 'outline'}>{sale.voidedAt ? 'Voided' : 'Edited'}</Badge>}</TableCell>
                     <TableCell translate="no">
                       {sale.items.length > 1 ? <button type="button" className="inline-flex items-center gap-2 text-left hover:text-primary-ink" aria-label={`${expandedSaleId === sale.id ? 'Hide' : 'Show'} items for sale ${sale.id}`} aria-expanded={expandedSaleId === sale.id} onClick={() => toggleSaleDetails(sale.id)}>{sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join(', ')}<ChevronDown className={`size-4 shrink-0 transition-transform duration-250 ease-in-out ${expandedSaleId === sale.id ? 'rotate-180' : ''}`} /></button> : sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join(', ')}
@@ -1254,7 +1268,7 @@ export function App() {
                   {sale.items.length > 1 && renderedSaleId === sale.id && <>
                     {sale.items.map((item, index) => {
                       const rowPadding = `px-4 ${index === 0 ? 'pt-3' : 'pt-1'} ${index === sale.items.length - 1 && !sale.discount ? 'pb-3' : 'pb-1'}`
-                      return <TableRow key={`${item.id}-${index}`} aria-hidden={expandedSaleId !== sale.id} className={`bg-muted/30 hover:bg-muted/30 ${index < sale.items.length - 1 || !!sale.discount ? 'border-b-0' : ''}`}><TableCell className="h-0 p-0" /><TableCell className="h-0 p-0" translate="no"><AnimatedSize open={expandedSaleId === sale.id}><div className={rowPadding}>{item.quantity} × {item.name}{item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}</div></AnimatedSize></TableCell><TableCell className="h-0 p-0"><AnimatedSize open={expandedSaleId === sale.id}><div className={rowPadding}>{money(item.price * item.quantity)}</div></AnimatedSize></TableCell><TableCell className="h-0 p-0" /></TableRow>
+                      return <TableRow key={`${item.id}-${index}`} aria-hidden={expandedSaleId !== sale.id} className="bg-muted/30 hover:bg-muted/30" hideSeparator={index < sale.items.length - 1 || !!sale.discount}><TableCell className="h-0 p-0" /><TableCell className="h-0 p-0" translate="no"><AnimatedSize open={expandedSaleId === sale.id}><div className={rowPadding}>{item.quantity} × {item.name}{item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}</div></AnimatedSize></TableCell><TableCell className="h-0 p-0"><AnimatedSize open={expandedSaleId === sale.id}><div className={rowPadding}>{money(item.price * item.quantity)}</div></AnimatedSize></TableCell><TableCell className="h-0 p-0" /></TableRow>
                     })}
                     {!!sale.discount && <TableRow aria-hidden={expandedSaleId !== sale.id} className="bg-muted/30 hover:bg-muted/30"><TableCell className="h-0 p-0" /><TableCell className="h-0 p-0"><AnimatedSize open={expandedSaleId === sale.id}><div className="px-4 pt-1 pb-3">Discount</div></AnimatedSize></TableCell><TableCell className="h-0 p-0"><AnimatedSize open={expandedSaleId === sale.id}><div className="px-4 pt-1 pb-3">−{money(sale.discount)}</div></AnimatedSize></TableCell><TableCell className="h-0 p-0" /></TableRow>}
                   </>}
@@ -1262,10 +1276,13 @@ export function App() {
                 </>}
                 </>}
               </>}
-              {tab === 'settings' && billingPanel === 'settings' && <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center"><PageHeading title="Settings" /></div>}
-              {tab === 'settings' && !registerMode && billing?.enabled && billingPanel === 'plans' && <PlanPicker request={api} onBack={() => setBillingPanel('settings')} />}
-              {tab === 'settings' && !registerMode && billing?.enabled && (billingPanel === 'success' || billingPanel === 'confirming' || billingPanel === 'cancelled') && <BillingResult kind={billingPanel} onPos={() => { setBillingPanel('settings'); selectTab('pos') }} onBilling={() => setBillingPanel('settings')} onPlans={() => setBillingPanel('plans')} />}
-              {tab === 'settings' && billingPanel === 'settings' && registerMode && <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+              {tab === 'settings' && <div className="settings-page grid gap-inset">
+                {billingPanel === 'settings' && <div className="flex min-h-[calc(var(--radius-card)*2)] items-center">
+                  <h1 className="text-[1.75rem] font-bold leading-tight tracking-tight">Settings</h1>
+                </div>}
+              {!registerMode && billing?.enabled && billingPanel === 'plans' && <PlanPicker request={api} onBack={() => setBillingPanel('settings')} />}
+              {!registerMode && billing?.enabled && (billingPanel === 'success' || billingPanel === 'confirming' || billingPanel === 'cancelled') && <BillingResult kind={billingPanel} onPos={() => { setBillingPanel('settings'); selectTab('pos') }} onBilling={() => setBillingPanel('settings')} onPlans={() => setBillingPanel('plans')} />}
+              {billingPanel === 'settings' && registerMode && <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
                 <CardContent className="flex flex-wrap items-center justify-between gap-3 px-0">
                   <h2 className="font-semibold">Device access</h2>
                   <div className="flex flex-wrap gap-2">
@@ -1274,11 +1291,9 @@ export function App() {
                   </div>
                 </CardContent>
               </Card>}
-              {tab === 'settings' && billingPanel === 'settings' && !registerMode && <>
-                <div className="mb-inset">
-                  <ShopManagement request={api} branchId={branchId} initialCode={pairingCode} />
-                </div>
-                <div className="space-y-inset">
+              {billingPanel === 'settings' && !registerMode && <>
+                <ShopManagement request={api} branchId={branchId} initialCode={pairingCode} />
+                <div className="grid gap-inset">
                   {billing?.enabled && <BillingCard billing={billing} request={api} onPlans={() => setBillingPanel('plans')} />}
                   {settingsLoaded && settingsEmail && emailVerified === false && <Card className="gap-3 border-0 bg-background p-inset shadow-sm">
                     <CardHeader className="px-0"><CardTitle className="text-primary-ink">Email verification</CardTitle></CardHeader>
@@ -1292,10 +1307,10 @@ export function App() {
                     <CardContent className="px-0">
                       <form onSubmit={saveEmail} className="max-w-[420pt] space-y-3">
                         <div className="space-y-2">
-                          <Label htmlFor="settings-email">Email</Label>
-                          <div className="flex items-center gap-2">
-                            <Input id="settings-email" type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254} value={settingsLoaded ? settingsEmail : ''} placeholder={settingsLoaded ? 'Not set' : 'Loading…'} readOnly={!editingEmail} required={editingEmail} onChange={event => setSettingsEmail(event.target.value)} className={`min-w-0 flex-1 ${editingEmail ? '' : 'text-muted-foreground'}`} />
-                            {editingEmail && <Button type="button" variant="outline" className="px-3 text-destructive" disabled={busy} onClick={() => { setSettingsEmail(emailBeforeEdit.current); setEditingEmail(false); setEmailPassword('') }}>Cancel</Button>}
+                          <Label htmlFor="settings-email" className="sr-only">Email</Label>
+                          <div className={`flex items-center gap-2 ${editingEmail ? 'flex-wrap min-[420px]:flex-nowrap' : ''}`}>
+                            <Input id="settings-email" type="email" autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254} value={settingsLoaded ? settingsEmail : ''} placeholder={settingsLoaded ? 'Not set' : 'Loading…'} readOnly={!editingEmail} required={editingEmail} onChange={event => setSettingsEmail(event.target.value)} className={`min-w-0 flex-1 ${editingEmail ? 'basis-full min-[420px]:basis-auto' : 'text-muted-foreground'}`} />
+                            {editingEmail && <Button type="button" variant="outline" className="ml-auto px-3 text-destructive min-[420px]:ml-0" disabled={busy} onClick={() => { setSettingsEmail(emailBeforeEdit.current); setEditingEmail(false); setEmailPassword('') }}>Cancel</Button>}
                             <Button type="submit" className="w-16 px-2" disabled={busy || !settingsLoaded}>{editingEmail ? 'Save' : 'Edit'}</Button>
                           </div>
                         </div>
@@ -1306,29 +1321,38 @@ export function App() {
                   </Card>
                   <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
                     <CardHeader className="px-0"><CardTitle>Password</CardTitle></CardHeader>
-                    <CardContent className="px-0"><form onSubmit={changePassword} className="max-w-[420pt] space-y-4">
-                      <div className="space-y-2"><Label htmlFor="current-password">Current password</Label><Input id="current-password" type="password" autoComplete="current-password" value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} required /></div>
-                      <div className="space-y-2"><Label htmlFor="new-password">New password</Label><Input id="new-password" type="password" autoComplete="new-password" value={newPassword} onChange={event => setNewPassword(event.target.value)} minLength={12} required /></div>
-                      <div className="space-y-2"><Label htmlFor="confirm-password">Confirm new password</Label><Input id="confirm-password" type="password" autoComplete="new-password" value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} required /></div>
-                      <Button type="submit" disabled={busy}>Change password</Button>
-                    </form></CardContent>
+                    <CardContent className="px-0">
+                      <form onSubmit={changePassword} className="max-w-[420pt] space-y-3">
+                        <div className="space-y-2"><Label htmlFor="current-password">Current password</Label><Input id="current-password" type="password" autoComplete="current-password" value={currentPassword} onChange={event => setCurrentPassword(event.target.value)} required /></div>
+                        <div className="space-y-2"><Label htmlFor="new-password">New password</Label><Input id="new-password" type="password" autoComplete="new-password" value={newPassword} onChange={event => setNewPassword(event.target.value)} minLength={12} required /></div>
+                        <div className="space-y-2"><Label htmlFor="confirm-password">Confirm new password</Label><Input id="confirm-password" type="password" autoComplete="new-password" value={confirmPassword} onChange={event => setConfirmPassword(event.target.value)} required /></div>
+                        <Button type="submit" disabled={busy}>Change password</Button>
+                      </form>
+                    </CardContent>
                   </Card>
                   <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
                     <CardHeader className="px-0"><CardTitle>PromptPay</CardTitle></CardHeader>
                     <CardContent className="space-y-3 px-0">
-                      <Label htmlFor="promptpay-enabled" className="inline-flex items-center gap-2"><input id="promptpay-enabled" type="checkbox" className="size-4 accent-primary" checked={promptpayEnabled} disabled={busy || !settingsLoaded} onChange={event => togglePromptpay(event.target.checked)} />Use PromptPay</Label>
+                      <Label htmlFor="promptpay-enabled" className="inline-flex min-h-11 items-center gap-2"><input id="promptpay-enabled" type="checkbox" className="size-4 accent-primary" checked={promptpayEnabled} disabled={busy || !settingsLoaded} onChange={event => togglePromptpay(event.target.checked)} />Use PromptPay</Label>
                       {promptpayEnabled && <form onSubmit={savePromptpay} className="max-w-[420pt] space-y-2"><Label htmlFor="promptpay-id">Phone or national ID</Label><div className="flex items-center gap-2"><Input id="promptpay-id" inputMode="numeric" value={settingsLoaded ? promptpayId : ''} readOnly={!editingPromptpay} className={`min-w-0 flex-1 ${!editingPromptpay ? 'text-muted-foreground' : ''}`} onChange={event => setPromptpayId(event.target.value)} pattern="(0[0-9]{9}|[0-9]{13})?" placeholder={!settingsLoaded ? 'Loading…' : editingPromptpay ? '10-digit phone or 13-digit ID' : 'Not set'} /><div className="flex shrink-0 items-center"><div aria-hidden={!editingPromptpay} className={`overflow-hidden transition-[width,opacity] duration-300 ease-in-out motion-reduce:transition-none ${editingPromptpay ? 'w-20 opacity-100' : 'w-0 opacity-0'}`}><div className="pr-2"><Button type="button" variant="outline" className="w-full px-2 text-destructive hover:bg-destructive hover:text-white" disabled={busy || !editingPromptpay} tabIndex={editingPromptpay ? 0 : -1} onClick={() => { setPromptpayId(promptpayBeforeEdit.current); setEditingPromptpay(false) }}>Cancel</Button></div></div><Button type="submit" className="w-16 px-2" disabled={busy || !settingsLoaded}>{editingPromptpay ? 'Save' : 'Edit'}</Button></div></div></form>}
                     </CardContent>
                   </Card>
                   {!promptpayEnabled && settingsLoaded && <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
                     <CardHeader className="px-0"><CardTitle>Other payment methods</CardTitle></CardHeader>
-                    <CardContent className="px-0"><form onSubmit={saveManualPayments} className="max-w-[420pt] space-y-3">
-                      <p className="text-sm text-muted-foreground">Cash is always available. Add choices such as Scan or EDC.</p>
-                      {manualPaymentDraft.map((name, index) => <div key={index} className="flex items-center gap-2"><Input aria-label={`Payment method ${index + 1}`} value={name} maxLength={30} required onChange={event => setManualPaymentDraft(current => current.map((entry, i) => i === index ? event.target.value : entry))} /><Button type="button" variant="ghost" size="icon" className="shrink-0 text-destructive" aria-label={`Remove payment method ${index + 1}`} onClick={() => setManualPaymentDraft(current => current.filter((_, i) => i !== index))}><X /></Button></div>)}
-                      <div className="flex gap-2"><Button type="button" variant="outline" disabled={manualPaymentDraft.length >= 8 || busy} onClick={() => setManualPaymentDraft(current => [...current, ''])}><Plus /> Add method</Button><Button type="submit" disabled={busy}>Save methods</Button></div>
-                    </form></CardContent>
+                    <CardContent className="px-0">
+                      <form onSubmit={saveManualPayments} className="max-w-[420pt] space-y-3">
+                        <p className="text-sm text-muted-foreground">Cash is always available. Add choices such as Scan or EDC.</p>
+                        {manualPaymentDraft.map((name, index) => <div key={index} className="flex items-center gap-2"><Input aria-label={`Payment method ${index + 1}`} value={name} maxLength={30} required onChange={event => setManualPaymentDraft(current => current.map((entry, i) => i === index ? event.target.value : entry))} /><Button type="button" variant="ghost" size="icon" className="shrink-0 text-destructive" aria-label={`Remove payment method ${index + 1}`} onClick={() => setManualPaymentDraft(current => current.filter((_, i) => i !== index))}><X /></Button></div>)}
+                        <div className="flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={manualPaymentDraft.length >= 8 || busy} onClick={() => setManualPaymentDraft(current => [...current, ''])}><Plus /> Add method</Button><Button type="submit" disabled={busy}>Save methods</Button></div>
+                      </form>
+                    </CardContent>
                   </Card>}
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm"><CardHeader className="px-0"><CardTitle>Restaurant</CardTitle></CardHeader><CardContent className="px-0"><Label htmlFor="dine-in-enabled" className="inline-flex items-center gap-3"><input id="dine-in-enabled" type="checkbox" className="size-4 accent-primary" checked={restaurantEnabled} disabled={busy} onChange={event => toggleRestaurant(event.target.checked)} />Restaurant with dine-in tables</Label></CardContent></Card>
+                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                    <CardHeader className="px-0"><CardTitle>Restaurant</CardTitle></CardHeader>
+                    <CardContent className="px-0">
+                      <Label htmlFor="dine-in-enabled" className="inline-flex min-h-11 items-center gap-2"><input id="dine-in-enabled" type="checkbox" className="size-4 accent-primary" checked={restaurantEnabled} disabled={busy} onChange={event => toggleRestaurant(event.target.checked)} />Restaurant with dine-in tables</Label>
+                    </CardContent>
+                  </Card>
                   <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
                     <CardHeader className="px-0"><CardTitle>Language</CardTitle></CardHeader>
                     <CardContent className="px-0">
@@ -1341,9 +1365,15 @@ export function App() {
                       </DropdownMenu.Root>
                     </CardContent>
                   </Card>
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm"><CardContent className="flex flex-wrap items-center justify-between gap-3 px-0"><div><h2 className="font-semibold">Sign out</h2></div><Button type="button" variant="outline" className="text-destructive hover:bg-destructive hover:text-white" onClick={logout}><LogOut /> Sign out</Button></CardContent></Card>
+                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                    <CardContent className="flex flex-wrap items-center justify-between gap-3 px-0">
+                      <h2 className="font-semibold">Sign out</h2>
+                      <Button type="button" variant="outline" className="text-destructive hover:bg-destructive hover:text-white" onClick={logout}><LogOut /> Sign out</Button>
+                    </CardContent>
+                  </Card>
                 </div>
               </>}
+              </div>}
               </>}
             </section>
             {tab === 'pos' && !billingLocked && <Card id="checkout-basket" aria-label="Basket" className={`fixed inset-x-inset bottom-[calc(152px+env(safe-area-inset-bottom))] z-40 max-h-[calc(100dvh-232px-env(safe-area-inset-bottom))] origin-bottom gap-0 overflow-y-auto border-0 bg-background py-0 shadow-xl transition-[transform,scale,opacity,visibility] duration-250 ease-in-out motion-reduce:transition-none md:pointer-events-auto md:visible md:static md:z-auto md:h-fit md:max-h-none md:scale-y-100 md:overflow-hidden md:opacity-100 md:shadow-sm md:transition-none lg:sticky lg:top-inset ${mobileCartOpen ? 'visible scale-y-100 opacity-100' : 'pointer-events-none invisible scale-y-0 opacity-0'}`}>
@@ -1388,18 +1418,21 @@ export function App() {
         <Button disabled={!cart.length || busy} onClick={prepareCheckout}>Checkout</Button>
       </div>}
       <nav aria-label="Mobile navigation" className="fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-background px-2 pb-[env(safe-area-inset-bottom)] md:hidden">
-        <span aria-hidden="true" className="pointer-events-none absolute top-[9px] h-7 w-12 transition-[left] duration-250 ease-in-out motion-reduce:transition-none" style={{ left: `calc(8px + (100% - 16px) * ${(mobileActiveIndex + 0.5) / (mobileNavigationItems.length + 1)} - 24px)` }}>
-          <span className="block size-full rounded-full bg-primary/10" />
-        </span>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute top-8 aspect-square -translate-x-1/2 -translate-y-1/2 rounded-[14px] bg-primary/10 transition-[left] duration-250 ease-in-out motion-reduce:transition-none"
+          style={{
+            left: `calc(8px + (100% - 16px) * ${(mobileActiveIndex + 0.5) / (mobileNavigationItems.length + 1)})`,
+            width: `min(48px, calc((100% - 16px) / ${mobileNavigationItems.length + 1} - 16px))`,
+          }}
+        />
         {mobileNavigationItems.map(({ key, label, icon: Icon }) => (
-          <button key={key} type="button" aria-current={tab === key ? 'page' : undefined} onClick={() => selectTab(key)} className={`relative flex h-16 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg text-[8pt] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-primary ${tab === key ? 'text-primary-ink' : 'text-muted-foreground hover:text-primary-ink'}`}>
-            <span className="flex h-7 w-12 items-center justify-center"><Icon className="size-5" aria-hidden="true" /></span>
-            <span>{label}</span>
+          <button key={key} type="button" aria-label={label} aria-current={tab === key ? 'page' : undefined} onClick={() => selectTab(key)} className={`relative flex h-16 min-w-0 flex-1 items-center justify-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-primary ${tab === key ? 'text-primary-ink' : 'text-muted-foreground hover:text-primary-ink'}`}>
+            <Icon className="size-5 shrink-0" aria-hidden="true" />
           </button>
         ))}
-        <SidebarTrigger aria-label="More navigation" className={`relative h-16 min-w-0 flex-1 flex-col gap-1 rounded-lg p-0 text-[8pt] hover:bg-transparent ${['stock', 'dashboard', 'overview', 'settings'].includes(tab) ? 'text-primary-ink' : 'text-muted-foreground'}`}>
-          <span className="flex h-7 w-12 items-center justify-center"><Ellipsis className="size-5" aria-hidden="true" /></span>
-          <span>More</span>
+        <SidebarTrigger aria-label="More navigation" aria-current={mobileNavigationIndex < 0 ? 'page' : undefined} className={`relative h-16 min-w-0 flex-1 rounded-lg p-0 hover:bg-transparent [&_svg]:!size-5 ${mobileNavigationIndex < 0 ? 'text-primary-ink' : 'text-muted-foreground'}`}>
+          <Ellipsis className="shrink-0" aria-hidden="true" />
         </SidebarTrigger>
       </nav>
 

@@ -1,4 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import shopUsage from '../shop-usage.json'
+import { Dialog, DialogTrigger } from './components/ui/dialog'
+import { OwnerShopDetails } from './owner-shop-details'
 import { Activity, ChevronLeft, ChevronRight, LogOut, Search, Store, TicketPercent } from 'lucide-react'
 import { Button } from './components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from './components/ui/card'
@@ -9,7 +12,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './components/ui/alert-dialog'
 
 type ActivityEntry = { count: number; lastAt: string }
-type Account = { id: number; name: string; username: string; email: string; suspended: boolean; subscription?: string; activity: Record<string, ActivityEntry> }
+type Account = { id: number; storePublicId: string; name: string; username: string; email: string; suspended: boolean; subscription?: string; activity: Record<string, ActivityEntry> }
 type AccountsPage = { accounts: Account[]; hasNext: boolean; billingEnabled?: boolean }
 type Code = { code: string; label: string; percent: number; active: boolean; redemptions: number }
 const subscriptionLabels: Record<string, string> = {
@@ -23,6 +26,23 @@ const activityNames: Record<string, string> = {
 const accountName = (account: Account) => account.name || `Shop #${account.id}`
 const dateTime = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const activityRows = (account: Account) => Object.entries(account.activity).sort(([, a], [, b]) => Date.parse(b.lastAt) - Date.parse(a.lastAt))
+
+function UsageRanking({ account, kind, title, unit }: { account: Account; kind: 'screen' | 'button'; title: string; unit: string }) {
+  const ranking = Object.entries(shopUsage)
+    .filter(([event]) => event.startsWith(`${kind}:`) && account.activity[event]?.count > 0)
+    .sort(([a], [b]) => account.activity[b].count - account.activity[a].count)
+    .slice(0, 5)
+
+  return <section className="min-w-0 rounded-lg border border-border p-3">
+    <h2 className="text-sm font-semibold">{title}</h2>
+    {ranking.length ? <ol className="mt-2 divide-y divide-border">
+      {ranking.map(([event, label]) => <li key={event} className="flex flex-wrap items-center justify-between gap-x-3 py-2 text-sm">
+        <span>{label}</span>
+        <span className="tabular-nums text-muted-foreground">{account.activity[event].count.toLocaleString()} {unit}</span>
+      </li>)}
+    </ol> : <p className="mt-2 text-sm text-muted-foreground">No usage recorded yet.</p>}
+  </section>
+}
 
 async function request<T>(route: string, method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(`/api/platform/${route}`, {
@@ -70,10 +90,10 @@ export function PlatformOwner() {
     setAuthenticated(false)
   }
 
-  return <main className="min-h-dvh bg-muted/50 p-inset sm:p-6">
+  return <main className="min-h-dvh bg-app-background p-inset sm:p-6">
     {authenticated === null ? <p role="status" className="text-center text-sm text-muted-foreground">Checking owner access…</p>
       : authenticated ? <OwnerDashboard signOut={signOut} />
-      : <Card className="mx-auto mt-[10vh] max-w-sm border-0 shadow-sm">
+      : <Card className="mx-auto mt-[10vh] max-w-sm border-0 bg-background shadow-sm">
         <CardHeader><h1 className="text-2xl font-semibold tracking-tight">OPOS Owner</h1></CardHeader>
         <CardContent>
           <form onSubmit={signIn} className="space-y-inset">
@@ -94,6 +114,7 @@ function OwnerDashboard({ signOut }: { signOut: () => Promise<void> }) {
   const [filter, setFilter] = useState('')
   const [page, setPage] = useState(0)
   const [revision, refresh] = useState(0)
+  const [managingId, setManagingId] = useState<number>()
   const [selectedId, setSelectedId] = useState<number>()
   const [suspension, setSuspension] = useState<Account>()
   const [error, setError] = useState('')
@@ -151,16 +172,16 @@ function OwnerDashboard({ signOut }: { signOut: () => Promise<void> }) {
   return <div className="mx-auto max-w-6xl space-y-inset">
     <header className="flex flex-wrap items-center justify-between gap-3 py-2">
       <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">OPOS Owner</h1>
-      <Button variant="outline" disabled={busy} onClick={() => void act(signOut)}><LogOut /> Sign out</Button>
+      <Button variant="outline" className="bg-transparent shadow-none" disabled={busy} onClick={() => void act(signOut)}><LogOut /> Sign out</Button>
     </header>
     <nav aria-label="OPOS owner sections" className="flex flex-wrap gap-2">
-      <Button aria-pressed={section === 'accounts'} variant={section === 'accounts' ? 'default' : 'outline'} onClick={() => show('accounts')}><Store /> Shop accounts</Button>
-      <Button aria-pressed={section === 'codes'} variant={section === 'codes' ? 'default' : 'outline'} onClick={() => show('codes')}><TicketPercent /> Discount codes</Button>
+      <Button aria-pressed={section === 'accounts'} variant="outline" className="bg-transparent shadow-none aria-pressed:border-transparent aria-pressed:bg-primary/10 aria-pressed:text-primary-ink" onClick={() => show('accounts')}><Store /> Shop accounts</Button>
+      <Button aria-pressed={section === 'codes'} variant="outline" className="bg-transparent shadow-none aria-pressed:border-transparent aria-pressed:bg-primary/10 aria-pressed:text-primary-ink" onClick={() => show('codes')}><TicketPercent /> Discount codes</Button>
     </nav>
     {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     {notice && <p role="status" className="text-sm text-primary-ink">{notice}</p>}
     {section === 'accounts' ? <>
-      <Card className="border-0 shadow-sm">
+      <Card className="border-0 bg-background shadow-sm">
         <CardHeader><CardTitle>Shop accounts</CardTitle></CardHeader>
         <CardContent className="space-y-inset">
           <form className="flex max-w-lg gap-2" onSubmit={event => {
@@ -173,19 +194,25 @@ function OwnerDashboard({ signOut }: { signOut: () => Promise<void> }) {
           </form>
           {!accounts ? !error && <p role="status" className="text-sm text-muted-foreground">Loading shops…</p> : accounts.accounts.length === 0
             ? <p className="text-sm text-muted-foreground">No matching shops.</p>
-            : <Table>
+            : <Table className="[--table-separator-inset:0px]">
               <TableHeader><TableRow><TableHead>Shop</TableHead><TableHead>Status</TableHead>{accounts.billingEnabled && <TableHead>Subscription</TableHead>}<TableHead>Latest activity</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
               <TableBody>{accounts.accounts.map(account => {
                 const latest = activityRows(account)[0]?.[1].lastAt
                 const subscription = account.subscription || 'none'
                 return <TableRow key={account.id}>
-                  <TableCell><div className="font-medium">{accountName(account)}</div><div className="text-xs text-muted-foreground">{account.email || account.username} · #{account.id}</div></TableCell>
+                  <TableCell><div className="font-medium">{accountName(account)}</div><div className="text-xs text-muted-foreground">{account.email || account.username} · <code translate="no">{account.storePublicId}</code></div></TableCell>
                   <TableCell><Badge variant={account.suspended ? 'destructive' : 'secondary'}>{account.suspended ? 'Suspended' : 'Active'}</Badge></TableCell>
                   {accounts.billingEnabled && <TableCell><Badge variant={subscriptionVariant(subscription)} className={`rounded-full ${subscription === 'trial' ? 'bg-sidebar-accent text-primary-ink' : ''}`}>{subscriptionLabels[subscription] || 'No plan'}</Badge></TableCell>}
                   <TableCell>{latest ? dateTime(latest) : '—'}</TableCell>
                   <TableCell><div className="flex justify-end gap-2">
-                    <Button size="sm" variant="outline" aria-expanded={selectedId === account.id} aria-label={`Activity for ${accountName(account)}`} onClick={() => setSelectedId(selectedId === account.id ? undefined : account.id)}>Activity</Button>
-                    <Button size="sm" variant="outline" disabled={busy} className={account.suspended ? '' : 'text-destructive'} aria-label={`${account.suspended ? 'Restore' : 'Suspend'} ${accountName(account)}`} onClick={() => setSuspension(account)}>{account.suspended ? 'Restore' : 'Suspend'}</Button>
+                    <Dialog open={managingId === account.id} onOpenChange={open => setManagingId(open ? account.id : undefined)}>
+                      <DialogTrigger asChild><Button size="sm" variant="ghost" aria-label={`Manage ${accountName(account)}`}>Manage</Button></DialogTrigger>
+                      {managingId === account.id && <OwnerShopDetails id={account.id} title={accountName(account)} request={request} onRename={name => {
+                        setAccounts(current => current && { ...current, accounts: current.accounts.map(entry => entry.id === account.id ? { ...entry, name } : entry) })
+                      }} />}
+                    </Dialog>
+                    <Button size="sm" variant="ghost" aria-expanded={selectedId === account.id} aria-label={`Activity for ${accountName(account)}`} onClick={() => setSelectedId(selectedId === account.id ? undefined : account.id)}>Activity</Button>
+                    <Button size="sm" variant="ghost" disabled={busy} className={account.suspended ? '' : 'text-destructive hover:text-destructive'} aria-label={`${account.suspended ? 'Restore' : 'Suspend'} ${accountName(account)}`} onClick={() => setSuspension(account)}>{account.suspended ? 'Restore' : 'Suspend'}</Button>
                   </div></TableCell>
                 </TableRow>
               })}</TableBody>
@@ -197,14 +224,19 @@ function OwnerDashboard({ signOut }: { signOut: () => Promise<void> }) {
           </div>}
         </CardContent>
       </Card>
-      {selected && <Card className="border-0 shadow-sm">
+      {selected && <Card className="border-0 bg-background shadow-sm">
         <CardHeader><CardTitle className="flex items-center gap-2"><Activity className="size-4 text-primary-ink" /> {accountName(selected)} activity</CardTitle></CardHeader>
-        <CardContent>{activityRows(selected).length ? <Table>
+        <CardContent className="space-y-inset">
+          <div className="grid gap-inset sm:grid-cols-2">
+            <UsageRanking account={selected} kind="screen" title="Most-used features" unit="opens" />
+            <UsageRanking account={selected} kind="button" title="Most-used buttons" unit="presses" />
+          </div>
+          {activityRows(selected).some(([event]) => !Object.hasOwn(shopUsage, event)) ? <Table className="[--table-separator-inset:0px]">
           <TableHeader><TableRow><TableHead>Action</TableHead><TableHead>Count</TableHead><TableHead>Last recorded</TableHead></TableRow></TableHeader>
-          <TableBody>{activityRows(selected).map(([name, entry]) => <TableRow key={name}><TableCell>{activityNames[name] || name}</TableCell><TableCell>{entry.count.toLocaleString()}</TableCell><TableCell>{dateTime(entry.lastAt)}</TableCell></TableRow>)}</TableBody>
+          <TableBody>{activityRows(selected).filter(([event]) => !Object.hasOwn(shopUsage, event)).map(([name, entry]) => <TableRow key={name}><TableCell>{activityNames[name] || name}</TableCell><TableCell>{entry.count.toLocaleString()}</TableCell><TableCell>{dateTime(entry.lastAt)}</TableCell></TableRow>)}</TableBody>
         </Table> : <p className="text-sm text-muted-foreground">No activity recorded yet.</p>}</CardContent>
       </Card>}
-    </> : <Card className="border-0 shadow-sm">
+    </> : <Card className="border-0 bg-background shadow-sm">
       <CardHeader><CardTitle>Discount codes</CardTitle></CardHeader>
       <CardContent className="space-y-inset">
         <form onSubmit={createCode} className="grid items-end gap-3 sm:grid-cols-[1fr_1.5fr_0.6fr_auto]">
@@ -214,12 +246,12 @@ function OwnerDashboard({ signOut }: { signOut: () => Promise<void> }) {
           <Button disabled={busy}>Create code</Button>
         </form>
         {!codes ? !error && <p role="status" className="text-sm text-muted-foreground">Loading codes…</p> : codes.length === 0
-          ? <p className="text-sm text-muted-foreground">No discount codes yet.</p> : <Table>
+          ? <p className="text-sm text-muted-foreground">No discount codes yet.</p> : <Table className="[--table-separator-inset:0px]">
             <TableHeader><TableRow><TableHead>Code</TableHead><TableHead>Offer</TableHead><TableHead>Redeemed</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Actions</TableHead></TableRow></TableHeader>
             <TableBody>{codes.map(code => <TableRow key={code.code}>
               <TableCell className="font-mono">{code.code}</TableCell><TableCell>{code.label} · {code.percent}% off</TableCell>
               <TableCell>{code.redemptions.toLocaleString()}</TableCell><TableCell><Badge variant="secondary">{code.active ? 'Active' : 'Disabled'}</Badge></TableCell>
-              <TableCell className="text-right"><Button size="sm" variant="outline" disabled={busy} aria-label={`${code.active ? 'Disable' : 'Enable'} ${code.code}`} onClick={() => void act(() => request(`codes/${code.code}`, 'PATCH', { active: !code.active }), code.active ? 'Code disabled' : 'Code enabled')}>{code.active ? 'Disable' : 'Enable'}</Button></TableCell>
+              <TableCell className="text-right"><Button size="sm" variant="ghost" disabled={busy} aria-label={`${code.active ? 'Disable' : 'Enable'} ${code.code}`} onClick={() => void act(() => request(`codes/${code.code}`, 'PATCH', { active: !code.active }), code.active ? 'Code disabled' : 'Code enabled')}>{code.active ? 'Disable' : 'Enable'}</Button></TableCell>
             </TableRow>)}</TableBody>
           </Table>}
       </CardContent>

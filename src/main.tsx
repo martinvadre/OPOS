@@ -1,12 +1,22 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { App } from './pos'
+import { LandingPage } from './landing'
+import { PaymentPreview } from './payment-preview'
 import { PlatformOwner } from './platform-owner'
 import { VerifyEmail } from './verify-email'
 import './index.css'
 
 const path = location.pathname.replace(/\/$/, '')
-if (path === '/owner') {
+if (import.meta.env.MODE === 'local-preview' && path === '/manage' && new URLSearchParams(location.search).get('preview') === 'payment') {
+  createRoot(document.getElementById('root')!).render(<React.StrictMode><PaymentPreview /></React.StrictMode>)
+} else if (path === '' || path === '/index.html') {
+  if (window.matchMedia('(display-mode: standalone)').matches || (navigator as Navigator & { standalone?: boolean }).standalone) {
+    location.replace('/pos' + location.search + location.hash)
+  } else {
+    createRoot(document.getElementById('root')!).render(<React.StrictMode><LandingPage /></React.StrictMode>)
+  }
+} else if (path === '/owner') {
   createRoot(document.getElementById('root')!).render(<React.StrictMode><PlatformOwner /></React.StrictMode>)
 } else if (path === '/verify-email') {
   createRoot(document.getElementById('root')!).render(<React.StrictMode><VerifyEmail /></React.StrictMode>)

@@ -21,6 +21,11 @@ test('sign-up, account settings, and register data are isolated', { skip: !proce
     const reservedPassword = 'existing-reserved-password';
     await client.query('INSERT INTO pos_credentials (id, username, password_hash) VALUES (99, $1, $2)', [reservedUsername, reservedSalt + ':' + crypto.scryptSync(reservedPassword, reservedSalt, 64).toString('hex')]);
     await client.query("INSERT INTO pos_state (id, payload) VALUES (99, $1)", [{ shopName: 'Reserved Shop', products: [], sales: [] }]);
+    await client.query(`CREATE TABLE pos_public_identifiers (
+      shop_id integer NOT NULL REFERENCES pos_state(id) ON DELETE CASCADE,
+      branch_id text NOT NULL, public_id text NOT NULL UNIQUE, PRIMARY KEY (shop_id, branch_id)
+    )`);
+    await client.query("INSERT INTO pos_public_identifiers VALUES (99, '', 'S-AABBCCDDEE'), (99, 'main', 'B-AABBCCDDEE')");
     const url = new URL(process.env.POS_TEST_DATABASE_URL);
     url.searchParams.set('options', `-c search_path=${schema}`);
     process.env.DATABASE_URL = url.toString();
@@ -42,6 +47,12 @@ test('sign-up, account settings, and register data are isolated', { skip: !proce
     assert.match(a.setCookie, /^pos_session=[a-f0-9]{64}; .*Max-Age=2592000; Secure$/);
     const b = await call('signup', 'POST', { username: 'shop-b', email: 'b@example.test', password: 'test-password-456', acceptedTerms: true });
     assert.equal(b.status, 201);
+    assert.equal((await call('usage', 'POST', { event: 'screen:reports' })).status, 401);
+    assert.equal((await call('usage', 'POST', { event: 'arbitrary' }, a.cookie)).status, 400);
+    const recorded = await Promise.all([1, 2].map(() => call('usage', 'POST', { event: 'screen:reports' }, a.cookie)));
+    assert.deepEqual(recorded.map(result => result.status), [200, 200]);
+    const usage = await client.query("SELECT id, payload #>> '{platformActivity,screen:reports,count}' AS count FROM pos_state WHERE id = ANY($1::int[]) ORDER BY id", [[a.data.accountId, b.data.accountId]]);
+    assert.deepEqual(usage.rows.map(row => row.count), ['2', null]);
     assert.equal((await call('signup', 'POST', { username: 'SHOP-A', email: 'other@example.test', password: 'test-password-123', acceptedTerms: true })).status, 409);
     await client.query("DELETE FROM pos_login_attempts WHERE ip LIKE 'signup:%'");
     assert.equal((await call('signup', 'POST', { username: 'another-shop', email: ' A@EXAMPLE.TEST ', password: 'test-password-123', acceptedTerms: true })).status, 409);
@@ -235,6 +246,7 @@ test('sign-up, account settings, and register data are isolated', { skip: !proce
     assert.deepEqual((await call('register/pair', 'POST', {}, pair.cookie)).data, pairingDetails);
     assert.equal((await call('register/unlock', 'POST', { pin: '000000' }, pair.cookie)).status, 403);
     const unlocked = await call('register/unlock', 'POST', { pin: approval.pin }, pair.cookie);
+    assert.equal((await call('register/usage', 'POST', { event: 'button:checkout' }, unlocked.cookie + '; ' + pair.cookie)).status, 200);
     assert.equal(unlocked.status, 200);
     assert.equal((await call('settings', 'GET', undefined, unlocked.cookie)).status, 401);
     assert.equal((await call('register/settings', 'GET', undefined, unlocked.cookie + '; ' + a.cookie)).status, 403);
@@ -311,10 +323,52 @@ test('sign-up, account settings, and register data are isolated', { skip: !proce
     assert.equal((await call('platform/accounts', 'GET', undefined, platformOwner.cookie + 'a')).status, 401);
     assert.equal((await call('state', 'GET', undefined, platformOwner.cookie)).status, 401);
     const platformAccount = (await call('platform/accounts', 'GET', undefined, platformOwner.cookie)).data.accounts.find(account => account.id === a.data.accountId);
-    assert.deepEqual(Object.keys(platformAccount).sort(), ['activity', 'email', 'id', 'name', 'subscription', 'suspended', 'username']);
+    assert.deepEqual(Object.keys(platformAccount).sort(), ['activity', 'email', 'id', 'name', 'storePublicId', 'subscription', 'suspended', 'username']);
     assert.equal(platformAccount.subscription, 'none');
+    const ownerAccounts = (await call('platform/accounts', 'GET', undefined, platformOwner.cookie)).data.accounts;
+    const publicIdPattern = /^[A-F0-9]{12}$/;
+    assert.ok(ownerAccounts.every(account => publicIdPattern.test(account.storePublicId)));
+    assert.equal(new Set(ownerAccounts.map(account => account.storePublicId)).size, ownerAccounts.length);
+    const migratedShop = (await call('platform/accounts/99', 'GET', undefined, platformOwner.cookie)).data;
+    assert.match(migratedShop.storePublicId, publicIdPattern);
+    assert.match(migratedShop.branchPublicIds.main, publicIdPattern);
+    assert.notEqual(migratedShop.storePublicId, migratedShop.branchPublicIds.main);
     assert.ok(platformAccount.activity.signin.count > 0);
     assert.ok(platformAccount.activity.sale.count > 0);
+    const shopAdmin = `platform/accounts/${a.data.accountId}`;
+    const branchAdmin = `${shopAdmin}/branches/${branchId}`;
+    assert.equal((await call(shopAdmin, 'GET', undefined, a.cookie)).status, 401);
+    assert.equal((await call(shopAdmin, 'PUT', { name: 'Owner store edit' }, a.cookie)).status, 401);
+    assert.equal((await call(shopAdmin, 'PUT', { name: 'Owner store edit' }, platformOwner.cookie)).status, 200);
+    assert.equal((await call(branchAdmin, 'PATCH', { name: 'Owner branch edit', location: 'Bangkok', floor: '3' }, platformOwner.cookie)).status, 200);
+    const ownerDetails = (await call(shopAdmin, 'GET', undefined, platformOwner.cookie)).data;
+    assert.equal(ownerDetails.name, 'Owner store edit');
+    assert.equal(ownerDetails.storePublicId, platformAccount.storePublicId);
+    assert.match(ownerDetails.branchPublicIds.main, publicIdPattern);
+    assert.match(ownerDetails.branchPublicIds[branchId], publicIdPattern);
+    assert.notEqual(ownerDetails.branchPublicIds.main, ownerDetails.branchPublicIds[branchId]);
+    assert.notEqual((await call(`platform/accounts/${b.data.accountId}`, 'GET', undefined, platformOwner.cookie)).data.branchPublicIds.main, ownerDetails.branchPublicIds.main);
+    assert.deepEqual(ownerDetails.branchPublicIds, (await call(shopAdmin, 'GET', undefined, platformOwner.cookie)).data.branchPublicIds);
+    assert.deepEqual(ownerDetails.branches.find(branch => branch.id === branchId), { id: branchId, name: 'Owner branch edit', code: 'STORE-002', location: 'Bangkok', floor: '3' });
+    const shopDetails = (await call('shop', 'GET', undefined, a.cookie)).data;
+    assert.equal(shopDetails.name, 'Owner store edit');
+    assert.equal(shopDetails.storePublicId, ownerDetails.storePublicId);
+    assert.deepEqual(shopDetails.branchPublicIds, ownerDetails.branchPublicIds);
+    assert.equal(shopDetails.branches.find(branch => branch.id === branchId).bills, 1);
+    const grants = `${shopAdmin}/offers`;
+    const scopedGrant = { id: crypto.randomUUID(), label: 'Branch offer', percent: 15, branchId };
+    assert.equal((await call(grants, 'POST', scopedGrant, a.cookie)).status, 401);
+    assert.equal((await call(grants, 'POST', { ...scopedGrant, branchId: 'missing' }, platformOwner.cookie)).status, 404);
+    assert.equal((await call(grants, 'POST', { ...scopedGrant, percent: 101 }, platformOwner.cookie)).status, 400);
+    const grantsResults = await Promise.all([call(grants, 'POST', scopedGrant, platformOwner.cookie), call(grants, 'POST', scopedGrant, platformOwner.cookie)]);
+    assert.deepEqual(grantsResults.map(result => result.status).sort(), [200, 201]);
+    const storeGrant = { id: crypto.randomUUID(), label: 'Store offer', percent: 10, branchId: null };
+    assert.equal((await call(grants, 'POST', storeGrant, platformOwner.cookie)).status, 201);
+    assert.deepEqual((await call('platform-offers', 'GET', undefined, a.cookie)).data.grants.map(offer => offer.id), [storeGrant.id]);
+    assert.deepEqual((await call('platform-offers', 'GET', undefined, a.cookie, branchId)).data.grants.map(offer => offer.id), [scopedGrant.id, storeGrant.id]);
+    assert.deepEqual((await call('platform-offers', 'GET', undefined, b.cookie)).data.grants, []);
+    assert.equal((await call(shopAdmin, 'GET', undefined, platformOwner.cookie)).data.grants.length, 2);
+
     assert.equal((await call('platform/codes', 'POST', { code: 'welcome10', label: 'Welcome', percent: 101 }, platformOwner.cookie)).status, 400);
     const offer = { code: 'welcome10', label: 'Welcome', percent: 10 };
     assert.equal((await call('platform/codes', 'POST', offer, platformOwner.cookie)).status, 201);

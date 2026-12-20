@@ -19,11 +19,14 @@ test('add-ons, promotions, hidden products, and sales persist without double cou
     for (let i = 0; i < 100; i++) {
       try { await fetch(base); break; } catch { await new Promise(resolve => setTimeout(resolve, 20)); }
     }
-    for (const [route, destination] of [['/', '/pos'], ['/admin', '/manage']]) {
+    for (const route of ['/', '/index.html']) {
       const response = await fetch(base + route, { redirect: 'manual' });
-      assert.equal(response.status, 307);
-      assert.equal(response.headers.get('location'), destination);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type'), /^text\/html/);
     }
+    const adminRedirect = await fetch(base + '/admin', { redirect: 'manual' });
+    assert.equal(adminRedirect.status, 307);
+    assert.equal(adminRedirect.headers.get('location'), '/manage');
     let cookie;
     const call = async (route, method = 'GET', payload) => {
       const response = await fetch(`${base}/api/${route}`, { method, headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) }, body: payload && JSON.stringify(payload) });

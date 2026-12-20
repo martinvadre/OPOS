@@ -20,7 +20,7 @@ function TableHeader({ className, ...props }: React.ComponentProps<"thead">) {
   return (
     <thead
       data-slot="table-header"
-      className={cn("[&_tr]:border-b-[0.75pt] [&_tr]:hover:bg-transparent", className)}
+      className={cn("[&_tr]:hover:bg-transparent", className)}
       {...props}
     />
   )
@@ -30,7 +30,7 @@ function TableBody({ className, ...props }: React.ComponentProps<"tbody">) {
   return (
     <tbody
       data-slot="table-body"
-      className={cn("[&_tr:last-child]:border-0", className)}
+      className={className}
       {...props}
     />
   )
@@ -41,7 +41,7 @@ function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
     <tfoot
       data-slot="table-footer"
       className={cn(
-        "border-t-[0.75pt] bg-muted/50 font-medium [&>tr]:last:border-b-0",
+        "bg-muted/50 font-medium",
         className
       )}
       {...props}
@@ -49,12 +49,13 @@ function TableFooter({ className, ...props }: React.ComponentProps<"tfoot">) {
   )
 }
 
-function TableRow({ className, ...props }: React.ComponentProps<"tr">) {
+function TableRow({ className, hideSeparator, ...props }: React.ComponentProps<"tr"> & { hideSeparator?: boolean }) {
   return (
     <tr
       data-slot="table-row"
+      data-hide-separator={hideSeparator ? "" : undefined}
       className={cn(
-        "border-b-[0.75pt] transition-colors hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted",
+        "transition-colors hover:bg-muted/50 has-aria-expanded:bg-muted/50 data-[state=selected]:bg-muted",
         className
       )}
       {...props}
