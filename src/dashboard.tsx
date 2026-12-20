@@ -10,8 +10,9 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { formatBaht } from '@/money'
 
-const money = (value: number | null) => value === null ? '—' : new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' }).format(value / 100)
+const money = (value: number | null) => value === null ? '—' : formatBaht(value)
 const margin = (profit: number | null, revenue: number) => profit === null || !revenue ? '—' : (profit / revenue * 100).toFixed(1) + '%'
 const cardClass = 'gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border'
 
@@ -118,7 +119,7 @@ export function DashboardPage({ sales, products, stock, expenses, from, to, date
     </div>
     {!validRange && <p role="alert" className="mb-inset text-sm text-destructive">Choose a date range of up to 366 days.</p>}
     <div className="mb-inset grid gap-inset sm:grid-cols-2 xl:grid-cols-4">
-      {[{ title: 'Net sales', value: summary.revenue }, { title: 'Ingredient cost', value: summary.cost }, { title: 'Operating expenses', value: expenseTotal }, { title: 'Profit after expenses', value: profit }].map(card => <Card key={card.title} className="gap-0 border-0 bg-background p-inset shadow-sm"><CardContent className="space-y-2 px-0"><h2 className="text-sm text-muted-foreground">{card.title}</h2><strong className={`block text-2xl tracking-tight ${card.value !== null && card.value < 0 ? 'text-destructive' : ''}`}>{money(card.value)}</strong></CardContent></Card>)}
+      {[{ title: 'Net sales', value: summary.revenue }, { title: 'Ingredient cost', value: summary.cost }, { title: 'Operating expenses', value: expenseTotal }, { title: 'Profit after expenses', value: profit }].map(card => <Card key={card.title} className="gap-0 border-0 bg-background p-inset shadow-sm"><CardContent className="space-y-2 px-0"><h2 className="text-sm text-muted-foreground">{card.title}</h2><strong className={`block text-2xl tracking-tight tabular-nums ${card.value !== null && card.value < 0 ? 'text-destructive' : ''}`}>{money(card.value)}</strong></CardContent></Card>)}
     </div>
     <div className="mb-inset space-y-1 text-sm text-muted-foreground">
       <p>Order and menu profit is after discounts and ingredient costs. Shared expenses are deducted from the dashboard total.</p>
@@ -141,7 +142,7 @@ export function DashboardPage({ sales, products, stock, expenses, from, to, date
     </Table> : <p className="p-inset text-sm text-muted-foreground">No items sold in this date range.</p>}</CardContent></Card>}
     {view === 'expenses' && <Card className={cardClass}><CardContent className="px-0">{periodExpenses.length ? <Table>
       <TableHeader><TableRow><TableHead className="first:pl-inset">Date</TableHead><TableHead>Category</TableHead><TableHead>Description</TableHead><TableHead className="text-right">Amount</TableHead><TableHead className="text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader>
-      <TableBody>{periodExpenses.map(expense => <TableRow key={expense.id}><TableCell className="whitespace-nowrap first:pl-inset">{expense.date}</TableCell><TableCell translate="no">{expense.category}</TableCell><TableCell translate="no">{expense.description || '—'}</TableCell><TableCell className="text-right">{money(expense.amount)}</TableCell><TableCell className="text-right last:pr-inset"><div className="flex justify-end gap-1"><Button variant="ghost" size="icon-sm" aria-label="Edit expense" onClick={() => startExpense(expense)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="text-destructive" aria-label="Remove expense" onClick={() => { setError(''); setDeleting(expense) }}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody>
+      <TableBody>{periodExpenses.map(expense => <TableRow key={expense.id}><TableCell className="whitespace-nowrap first:pl-inset">{expense.date}</TableCell><TableCell translate="no">{expense.category}</TableCell><TableCell translate="no">{expense.description || '—'}</TableCell><TableCell className="text-right">{money(expense.amount)}</TableCell><TableCell className="text-right last:pr-inset"><div className="flex justify-end gap-2"><Button variant="ghost" size="icon-sm" className="pointer-coarse:size-11" aria-label="Edit expense" onClick={() => startExpense(expense)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="pointer-coarse:size-11 text-destructive" aria-label="Remove expense" onClick={() => { setError(''); setDeleting(expense) }}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody>
     </Table> : <p className="p-inset text-sm text-muted-foreground">No expenses in this date range.</p>}</CardContent></Card>}
     <Dialog open={!!order} onOpenChange={open => { if (!open) setOrderId(null) }}>
       <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-24pt)] overflow-y-auto sm:max-w-3xl">

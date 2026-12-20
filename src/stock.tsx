@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { formatBaht as formatMoney } from '@/money'
 
 const units = ['pcs', 'ml', 'g', 'oz'] as const
 type Unit = typeof units[number]
@@ -25,8 +26,6 @@ export type StockItem = {
 }
 export type RecipeLine = { stockId: number; quantity: number; displayUnit?: MeasurementUnit }
 
-const currency = new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' })
-const formatMoney = (satang: number) => currency.format(satang / 100)
 const formatQuantity = new Intl.NumberFormat('th-TH', { maximumFractionDigits: 3 })
 
 export function RecipeEditor({ stock, recipe, onChange, id = 'product-stock-recipe', label = 'Stock recipe', stockCategory }: {
@@ -173,7 +172,7 @@ export function StockPage({ stock, savePurchase, saveEdit, removeItem, sharedIte
           return <TableRow key={item.id}>
           <TableCell className="font-medium first:pl-inset"><span translate="no">{item.name}</span></TableCell>
           <TableCell>{item.category ? <span translate="no">{item.category}</span> : <span className="text-muted-foreground">Uncategorized</span>}</TableCell>
-          <TableCell className={item.quantity < 0 ? 'font-semibold text-destructive' : ''}>{formatQuantity.format(item.quantity)} {unitLabel(item.unit)}</TableCell>
+          <TableCell className={`tabular-nums ${item.quantity < 0 ? 'font-semibold text-destructive' : ''}`}>{formatQuantity.format(item.quantity)} {unitLabel(item.unit)}</TableCell>
           <TableCell>
             <div className="flex flex-wrap gap-x-2 gap-y-1">
               {packs.map(pack => <span key={pack.packSize} className="whitespace-nowrap">{formatQuantity.format(pack.packCount)} × {formatQuantity.format(pack.packSize)} {unitLabel(item.unit)}</span>)}
@@ -182,10 +181,10 @@ export function StockPage({ stock, savePurchase, saveEdit, removeItem, sharedIte
             </div>
           </TableCell>
           <TableCell className="text-right last:pr-2">
-            <div className="flex justify-end gap-1">
-              <Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Edit ${item.name}`} title="Edit stock item" onClick={() => startEdit(item)}><SquarePen /></Button>
-              <Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Restock ${item.name}`} title="Restock" onClick={() => startPurchase(item)}><PackagePlus /></Button>
-              {removeItem && <Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${item.name}`} title="Remove stock item" onClick={() => { setError(''); setRemoving(item) }}><Trash2 /></Button>}
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="icon-sm" className="pointer-coarse:size-11 rounded-full" aria-label={`Edit ${item.name}`} title="Edit stock item" onClick={() => startEdit(item)}><SquarePen /></Button>
+              <Button variant="ghost" size="icon-sm" className="pointer-coarse:size-11 rounded-full" aria-label={`Restock ${item.name}`} title="Restock" onClick={() => startPurchase(item)}><PackagePlus /></Button>
+              {removeItem && <Button variant="ghost" size="icon-sm" className="pointer-coarse:size-11 rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${item.name}`} title="Remove stock item" onClick={() => { setError(''); setRemoving(item) }}><Trash2 /></Button>}
             </div>
           </TableCell>
         </TableRow>})}</TableBody>
@@ -227,7 +226,7 @@ export function StockPage({ stock, savePurchase, saveEdit, removeItem, sharedIte
                 {selected.lastPurchase.packSize !== undefined && <div className="space-y-1"><dt className="text-muted-foreground">Pack size</dt><dd>{formatQuantity.format(selected.lastPurchase.packSize)} {unitLabel(selected.unit)}</dd></div>}
                 {selected.lastPurchase.packCount !== undefined && <div className="space-y-1"><dt className="text-muted-foreground">Number of packs</dt><dd>{formatQuantity.format(selected.lastPurchase.packCount)}</dd></div>}
                 <div className="space-y-1"><dt className="text-muted-foreground">Total quantity</dt><dd>{formatQuantity.format(selected.lastPurchase.quantity)} {unitLabel(selected.unit)}</dd></div>
-                <div className="space-y-1"><dt className="text-muted-foreground">Total purchase cost (฿)</dt><dd>{formatMoney(selected.lastPurchase.cost)}</dd></div>
+                <div className="space-y-1"><dt className="text-muted-foreground">Total purchase cost (฿)</dt><dd className="tabular-nums">{formatMoney(selected.lastPurchase.cost)}</dd></div>
               </dl>
             </section>}
           </> : <>

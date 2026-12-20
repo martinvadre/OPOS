@@ -139,7 +139,7 @@ export const thai: Record<string, string> = {
   'Preview': 'ตัวอย่าง', 'Remove product?': 'ลบสินค้าหรือไม่?',
   'The product will leave the catalog. Past sales remain available.': 'สินค้าจะถูกลบจากเมนู แต่ประวัติการขายยังอยู่',
   'It will no longer appear at checkout. Past sales remain available.': 'สินค้าจะไม่ปรากฏตอนขาย แต่ประวัติการขายยังอยู่',
-  'Clear': 'ล้าง', 'No add-ons': 'ไม่มีของเพิ่ม', 'No items added yet': 'ยังไม่มีสินค้าในตะกร้า',
+  'Clear': 'ล้าง', 'Clear basket': 'ล้างตะกร้า', 'Basket cleared': 'ล้างตะกร้าแล้ว', 'Undo': 'เลิกทำ', 'Basket': 'ตะกร้า', 'No add-ons': 'ไม่มีของเพิ่ม', 'No items added yet': 'ยังไม่มีสินค้าในตะกร้า',
   'Select a product to start this sale.': 'เลือกสินค้าเพื่อเริ่มขาย', 'Subtotal': 'ยอดก่อนส่วนลด',
   'Total': 'รวม', 'Update order': 'อัปเดตรายการ', 'Checkout': 'ชำระเงิน',
   'Choose any add-ons for this item.': 'เลือกของเพิ่มสำหรับสินค้านี้',
@@ -216,6 +216,13 @@ export function translate(value: string) {
       .replace(/^(\d+) seats$/, '$1 ที่นั่ง')
       .replace(/^(\d+) new items? · (\d+) skipped$/, 'ใหม่ $1 รายการ · ข้าม $2 รายการ')
       .replace(/^Add (\d+) items?$/, 'เพิ่ม $1 รายการ')
+      .replace(/^Remove one (.+)$/, 'ลบ $1 หนึ่งชิ้น')
+      .replace(/^Add one (.+)$/, 'เพิ่ม $1 หนึ่งชิ้น')
+      .replace(/^Remove (.+)$/, 'ลบ $1')
+      .replace(/^(\d+) in basket$/, 'ในตะกร้า $1')
+      .replace(/^Total: (.+)$/, 'รวม: $1')
+      .replace(/^Sale #(\d+) recorded: (.+)$/, 'บันทึกการขาย #$1 แล้ว: $2')
+      .replace(/^Add to basket · (.+)$/, 'เพิ่มลงตะกร้า · $1')
   return match[1] + translated + match[3]
 }
 
