@@ -158,7 +158,7 @@ export function StockPage({ stock, savePurchase, saveEdit, removeItem, sharedIte
         {!sharedItems && <Button className="h-[calc(var(--radius-card)*2)] shrink-0 rounded-full" onClick={() => startPurchase(null)}><Plus />Add stock item</Button>}
       </div>
     </div>
-    <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm [&_tr]:border-border">
+    <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm">
       <CardContent className="px-0">{visibleStock.length ? <Table>
         <TableHeader><TableRow>
           <TableHead className="w-[26%] first:pl-inset">Stock item</TableHead>

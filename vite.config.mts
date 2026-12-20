@@ -12,7 +12,7 @@ export default defineConfig(({ command, mode }) => ({
       transformIndexHtml(html) {
         if (command !== 'serve' && mode !== 'local-preview') return html
         return html.replaceAll('/assets/opos-live-icon-', '/assets/opos-icon-')
-          .replace('/assets/app.webmanifest?v=4', '/assets/app-local.webmanifest?v=3')
+          .replace('/assets/app.webmanifest?v=5', '/assets/app-local.webmanifest?v=5')
       },
     },
   ],

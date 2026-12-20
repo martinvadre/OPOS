@@ -19,7 +19,7 @@ const roleDescriptions: Record<DeviceRole, string> = {
 type Pairing = { paired: boolean; name?: string; storeName?: string; branchName?: string; role?: DeviceRole; code?: string; expires?: number; qr?: string }
 type Register = { id: string; name: string; branchId: string; role: DeviceRole }
 type Branch = { id: string; name: string; code: string; location: string; floor: string }
-type Shop = { name: string; nextBranchCode: string; branches: Branch[] }
+type Shop = { name: string; storePublicId: string; branchPublicIds: Record<string, string>; nextBranchCode: string; branches: Branch[] }
 
 const pinPattern = '[0-9]{4}([0-9]{2})?'
 const pinLengthHint = '4 or 6 digits'
@@ -71,7 +71,7 @@ export function RegisterAccess({ request, onUnlock }: { request: Request; onUnlo
     } finally { setBusy(false) }
   }
 
-  return <main className="grid min-h-svh place-items-center bg-[#f6f8fc] p-inset">
+  return <main className="grid min-h-svh place-items-center bg-app-background p-inset">
     <Card className="w-full max-w-sm border-0 bg-background shadow-sm">
       <CardHeader className="text-center">
         {pairing?.paired ? <>
@@ -90,8 +90,8 @@ export function RegisterAccess({ request, onUnlock }: { request: Request; onUnlo
           <p className="text-center text-sm text-muted-foreground">Scan with an owner’s device or share this code with the owner.</p>
           <p className="text-center font-mono text-xl font-semibold tracking-widest" translate="no">{pairing.code}</p>
           <p className="text-center text-sm text-muted-foreground" role="status">Waiting for approval</p>
-          <a className="block text-center text-sm font-medium text-primary-ink underline" href={`/manage#pair=${pairing.code}`} target="_blank" rel="noopener">Approve on this browser</a>
         </> : <Button type="button" className="w-full" disabled={busy} onClick={start}>{busy ? 'Loading…' : 'Get pairing code'}</Button>}
+        {!pairing?.paired && <a href="/manage" target="_blank" rel="noopener" className="block text-center text-sm font-medium text-primary-ink underline">Sign in as shop owner</a>}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </CardContent>
     </Card>
@@ -166,7 +166,10 @@ export function ShopManagement({ request, branchId, initialCode }: {
   const feedbackMessage = feedback && <p role={feedback.error ? 'alert' : 'status'} className={feedback.error ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>{feedback.text}</p>
 
   return <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
-    <CardHeader className="px-0"><CardTitle>Store and register</CardTitle></CardHeader>
+    <CardHeader className="px-0">
+      <CardTitle>Store and register</CardTitle>
+      {shop && <p className="min-w-0 text-sm text-muted-foreground">Store ID <code className="break-all" translate="no">{shop.storePublicId}</code></p>}
+    </CardHeader>
     <CardContent className="space-y-inset px-0">
       <form className="space-y-2" onSubmit={event => { event.preventDefault(); void save('shop', 'PUT', { name }, 'Store name saved') }}>
         <Label htmlFor="shop-name">Store name</Label>
@@ -187,6 +190,7 @@ export function ShopManagement({ request, branchId, initialCode }: {
         <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-24pt)] grid-cols-[minmax(0,1fr)] overflow-y-auto">
           <DialogHeader className="min-h-7 justify-center pr-9 text-left">
             <DialogTitle>{branchEdit ? branchEdit.id ? 'Edit branch' : 'Add branch' : 'Manage branches'}</DialogTitle>
+            {branchEdit?.id && shop.branchPublicIds[branchEdit.id] && <p className="min-w-0 text-sm text-muted-foreground">Branch ID <code className="break-all" translate="no">{shop.branchPublicIds[branchEdit.id]}</code></p>}
           </DialogHeader>
           {branchEdit ? <>
             <Button type="button" variant="ghost" size="sm" className="-ml-2 w-fit" disabled={busy} onClick={() => editBranch(null)}><ArrowLeft /> Branches</Button>

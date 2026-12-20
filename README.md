@@ -6,7 +6,7 @@ OPOS is a point-of-sale app. The local server stores products and sales in `pos-
 
 Requires Node.js 22.13 or newer and npm. Double-click `start.command` to launch the local app. The first launch asks you to create a password of at least 12 characters. Keep the terminal window open while using OPOS.
 
-Open `http://localhost:3000/manage` on the Mac for owner sign-in and settings. The root URL opens the paired-device POS. A device on the same Wi-Fi can use the Mac's IP address, such as `http://192.168.1.105:3000/pos` while that address remains assigned to this Mac. The Mac must stay awake and online. macOS may ask you to allow Node incoming connections.
+Open `http://localhost:3000/manage` on the Mac for owner sign-in and settings. The root URL opens the OPOS landing page. Use `/pos` to open the paired-device register directly. A device on the same Wi-Fi can use the Mac's IP address, such as `http://192.168.1.105:3000/pos` while that address remains assigned to this Mac. The Mac must stay awake and online. macOS may ask you to allow Node incoming connections.
 
 Back up `pos-data.json`, `credentials.json`, and `promptpay-id.txt` together. To change the password, stop the server, run `./set-password.command`, then restart it; existing sales remain intact. The data file supports one running OPOS server process. The old, empty `pos.sqlite` is no longer used.
 

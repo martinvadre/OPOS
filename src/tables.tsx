@@ -198,7 +198,7 @@ export function TablesPage({ registerMode = false, tables, grid, request, refres
   function renderFloor(setup: boolean) {
     const byPosition = new Map(tables.map(table => [table.position, table]))
     const cellWidth = tables.some(table => table.size === '2M') ? 16.5 : 10
-    return <div className="max-h-[60dvh] overflow-auto p-1">
+    return <div role="region" aria-label={setup ? "Table setup floor plan" : "Table floor plan"} tabIndex={0} className="max-h-[60dvh] overflow-auto overscroll-contain rounded-xl p-1 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring">
       <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${columns}, minmax(${cellWidth}rem, 1fr))`, minWidth: `calc(${columns * cellWidth}rem + ${(columns - 1) * 0.5}rem)` }}>
         {Array.from({ length: slots }, (_, position) => {
           const table = byPosition.get(position)
@@ -231,7 +231,7 @@ export function TablesPage({ registerMode = false, tables, grid, request, refres
   return <>
     <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center justify-between gap-3"><h1 className="text-[21pt] font-bold leading-tight tracking-tight">Tables</h1><div className="flex items-center gap-2"><Button variant="outline" size="icon" className="size-[calc(var(--radius-card)*2)] rounded-full border-0 shadow-sm [&_svg]:size-5" aria-label="Refresh tables" disabled={busy} onClick={async () => { setBusy(true); try { await refresh() } catch (cause) { onError(cause) } finally { setBusy(false) } }}><RefreshCw /></Button>{!registerMode && <Button className="h-[calc(var(--radius-card)*2)] rounded-full has-[>svg]:px-inset" onClick={() => { setDialogError(''); setShowForm(false); setEditingGrid(false); setDialog(true) }}><SquarePen />Table setup</Button>}</div></div>
     <div className="mb-inset flex items-center gap-4 text-sm"><span className="inline-flex items-center gap-2"><span className="size-2 rounded-full bg-slate-400" />Available {tables.length - occupied}</span><span className="inline-flex items-center gap-2"><span className="size-2 rounded-full bg-primary" />Occupied {occupied}</span></div>
-    <div className="grid items-start gap-inset xl:grid-cols-[minmax(0,1fr)_255pt]">
+    <div className="grid grid-cols-1 items-start gap-inset xl:grid-cols-[minmax(0,1fr)_255pt]">
       <Card className="gap-0 border-0 bg-background p-inset shadow-sm"><CardContent className="px-0">{tables.length ? renderFloor(false) : <div className="flex min-h-48 flex-col items-center justify-center gap-3"><DiningTableIcon className="size-8 text-primary-ink" /><h2 className="font-semibold">No tables yet</h2></div>}</CardContent></Card>
       <Card className="gap-inset border-0 bg-background p-inset shadow-sm">{selected ? <>
         <CardHeader className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 px-0">

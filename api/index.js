@@ -1,4 +1,4 @@
-const { ownerRoute, normalizeCode, activityType, recordActivity } = require('../platform');
+const { ownerRoute, normalizeCode, activityType, recordActivity, validUsageEvent } = require('../platform');
 const { platformPostgres } = require('../platform-postgres');
 const { shopSales, shopOverview, renameShop, branchList, branchState, saveBranch, saveBranchDetails, archiveBranch, disconnectBranchDevices, pairedRegisterAccount, registerOwnerAccount, registerMutation, sendRegisterResult, registerActions, ownerRegisterActions, canUseRegisterRoute } = require('../registers');
 const { expenseMutation } = require('../expenses');
@@ -14,7 +14,7 @@ const { validSale, recordSale, editSale } = require('../sales');
 const { stockMutation, removeStockItem, validProductRecipes, stockWithPacks } = require('../stock');
 
 const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 2, idleTimeoutMillis: 10000 });
-const platform = platformPostgres(pool);
+const platform = platformPostgres(pool, mutateShop);
 let emailStorage;
 async function ensureEmailStorage() {
   emailStorage ||= (async () => {
@@ -25,7 +25,6 @@ async function ensureEmailStorage() {
       await client.query('ALTER TABLE pos_credentials ADD COLUMN IF NOT EXISTS email text');
       await client.query('DROP INDEX IF EXISTS pos_credentials_email_unique');
       await client.query('CREATE INDEX IF NOT EXISTS pos_credentials_email_lookup ON pos_credentials (lower(email)) WHERE email IS NOT NULL');
-      await client.query("UPDATE pos_credentials SET email = $1 WHERE lower(username) = 'juicyburger' AND email IS DISTINCT FROM $1", ['klangkrung66@gmail.com']);
       await client.query('COMMIT');
     } catch (error) {
       await client.query('ROLLBACK');
@@ -55,14 +54,17 @@ async function body(req) {
   return typeof value === 'string' ? JSON.parse(value || '{}') : value ?? {};
 }
 
-async function mutateShop(accountId, change) {
+async function mutateShop(accountId, change, { platformOwner = false } = {}) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const { rows } = await client.query('SELECT payload FROM pos_state WHERE id = $1 FOR UPDATE', [accountId]);
-    if (!rows.length) { await client.query('COMMIT'); return { status: 503, value: { error: 'Database not initialized' } }; }
+    if (!rows.length) {
+      await client.query('COMMIT');
+      return platformOwner ? { status: 404, value: { error: 'Account not found' } } : { status: 503, value: { error: 'Database not initialized' } };
+    }
     const data = rows[0].payload;
-    if (data.platformSuspended === true) {
+    if (!platformOwner && data.platformSuspended === true) {
       await client.query('COMMIT');
       return { status: 403, value: { error: 'Shop access is suspended' } };
     }
@@ -246,6 +248,7 @@ async function signup(req, res) {
   if (!email) return send(res, 400, { error: 'Enter a valid email address' });
   if (username.toLowerCase() === 'juicyburger' || !/^[A-Za-z0-9._-]{3,50}$/.test(username)) return send(res, 400, { error: 'Username must be 3–50 letters, numbers, dots, dashes, or underscores' });
   if (typeof password !== 'string' || password.length < 12 || password.length > 1024) return send(res, 400, { error: 'Password must be 12–1024 characters' });
+  await platform.ensureIdentifiers();
   const ip = `signup:${String(req.headers['x-vercel-forwarded-for'] || req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown').slice(0, 121)}`;
   const client = await pool.connect();
   try {
@@ -266,6 +269,7 @@ async function signup(req, res) {
     const shop = { products: [], sales: [], promotions: [] };
     recordActivity(shop, 'signup');
     await client.query('INSERT INTO pos_state (id, payload) VALUES ($1, $2)', [account.rows[0].id, shop]);
+    await platform.assignIdentifiers(client, account.rows[0].id, ['', 'main']);
     const token = crypto.randomBytes(32).toString('hex');
     await client.query('INSERT INTO pos_sessions (token_hash, expires_at, account_id) VALUES ($1, NOW() + $3 * INTERVAL \'1 second\', $2)', [hash(token), account.rows[0].id, sessionDuration]);
     await client.query('COMMIT');
@@ -341,10 +345,31 @@ module.exports = async function handler(req, res) {
         res.setHeader('Set-Cookie', session.rows[0].should_renew ? [sessionCookie(token, true), cookie] : cookie);
       }
     }
+    if (route === 'usage' && req.method === 'POST') {
+      const { event } = await readBody();
+      if (!validUsageEvent(event)) return send(res, 400, { error: 'Unknown usage event' });
+      const result = await pool.query(
+        `UPDATE pos_state SET payload = jsonb_set(payload, '{platformActivity}',
+           COALESCE(payload->'platformActivity', '{}'::jsonb) || jsonb_build_object(
+             $2::text, jsonb_build_object(
+               'count', COALESCE((payload #>> ARRAY['platformActivity', $2::text, 'count'])::bigint, 0) + 1,
+               'lastAt', clock_timestamp()
+             )
+           )
+         ) WHERE id = $1 AND payload->'platformSuspended' IS DISTINCT FROM 'true'::jsonb`,
+        [accountId, event]
+      );
+      return result.rowCount ? send(res, 200, { ok: true }) : send(res, 403, { error: 'Shop access is unavailable' });
+    }
     if (!register && route === 'platform-offers') {
       if (req.method === 'GET') {
-        const { rows } = await pool.query("SELECT payload->'platformOffers' AS offers FROM pos_state WHERE id = $1", [accountId]);
-        return send(res, 200, { offers: rows[0]?.offers || [] });
+        const { rows } = await pool.query(
+          `SELECT payload->'platformOffers' AS offers,
+                  ARRAY(SELECT grant_row FROM jsonb_array_elements(COALESCE(payload->'platformGrants', '[]'::jsonb)) AS grant_row
+                        WHERE grant_row->>'branchId' IS NULL OR grant_row->>'branchId' = $2) AS grants
+           FROM pos_state WHERE id = $1`, [accountId, branchId]
+        );
+        return send(res, 200, { offers: rows[0]?.offers || [], grants: rows[0]?.grants || [] });
       }
       if (req.method === 'POST') {
         const code = normalizeCode((await readBody()).code);
@@ -388,7 +413,8 @@ module.exports = async function handler(req, res) {
       if (route === 'shop' && req.method === 'GET') {
         const { rows } = await pool.query('SELECT payload FROM pos_state WHERE id = $1', [accountId]);
         if (!rows.length) return send(res, 404, { error: 'Shop not found' });
-        return send(res, 200, shopOverview(rows[0].payload));
+        const overview = shopOverview(rows[0].payload);
+        return send(res, 200, { ...overview, ...await platform.identifiers(accountId, overview.branches) });
       }
       const action = ownerRegisterActions[`${req.method} ${route}`];
       if (!action) return send(res, 405, { error: 'Method not allowed' });
@@ -433,7 +459,7 @@ module.exports = async function handler(req, res) {
         if (!rows.length) { await client.query('COMMIT'); return send(res, 503, { error: 'Login not configured' }); }
         const username = typeof input.username === 'string' ? input.username.trim() : rows[0].username;
         const email = input.email === undefined ? rows[0].email : normalizeEmail(input.email);
-        if (rows[0].username.toLowerCase() === 'juicyburger' && (username !== rows[0].username || email !== 'klangkrung66@gmail.com')) {
+        if (rows[0].username.toLowerCase() === 'juicyburger' && (username !== rows[0].username || email !== rows[0].email)) {
           await client.query('ROLLBACK');
           return send(res, 400, { error: 'This store uses its assigned sign-in email' });
         }

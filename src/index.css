@@ -23,6 +23,7 @@
 
 :root {
   --background: #ffffff;
+  --app-background: #f6f8fc;
   --foreground: #1c1c1e;
   --card: #f5f5f7;
   --card-foreground: #1c1c1e;
@@ -109,6 +110,7 @@
 @theme inline {
   --font-sans: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --color-background: var(--background);
+  --color-app-background: var(--app-background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
@@ -142,6 +144,55 @@
 }
 body { margin: 0; background: var(--background); color: var(--foreground); font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
 
+
+[data-slot="table"] > :is(thead, tbody, tfoot) > tr {
+  position: relative;
+}
+
+[data-slot="table"] > :is(thead, tbody) > tr:not([data-hide-separator]):not(tbody > :last-child)::after,
+[data-slot="table"] > tfoot > tr:first-child:not([data-hide-separator])::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  inset-inline: var(--table-separator-inset, var(--spacing-inset));
+  inset-block-end: 0;
+  border-block-end: 0.75pt solid var(--border);
+}
+
+[data-slot="table"] > thead > tr {
+  --table-separator-inset: 0px;
+}
+
+[data-slot="table"] > tfoot > tr:first-child:not([data-hide-separator])::after {
+  inset-block-start: 0;
+  inset-block-end: auto;
+}
+
+/* Keep the settings text and control rhythm scoped to this page. */
+.settings-page [data-slot="card"] {
+  gap: 0.75rem;
+}
+
+.settings-page :is([data-slot="card-title"], h2) {
+  font-size: 1.0625rem;
+  line-height: 1.4;
+}
+
+.settings-page :is([data-slot="label"], [data-slot="button"]) {
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+
+.settings-page [data-slot="input"] {
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+@media (width < 1024px), (pointer: coarse) {
+  .settings-page :is([data-slot="button"], [data-slot="input"]) {
+    min-height: 2.75rem;
+  }
+}
 
 html:has(.opos-startup-screen) {
   overflow: hidden;

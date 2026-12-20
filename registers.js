@@ -286,7 +286,7 @@ async function sendRegisterResult(result, req, res, send, secure, includeQr) {
 
 const registerActions = { 'GET status': 'status', 'POST pair': 'pair', 'POST unlock': 'unlock', 'POST lock': 'lock' };
 const ownerRegisterActions = { 'GET registers': 'list', 'POST registers/approve': 'approve', 'POST registers/disconnect': 'disconnect', 'POST registers/reset-pin': 'reset-pin', 'PATCH registers/device': 'edit' };
-const registerRoutes = new Set(['GET state', 'GET session', 'GET promptpay', 'POST sales']);
+const registerRoutes = new Set(['GET state', 'GET session', 'GET promptpay', 'POST sales', 'POST usage']);
 const tableActions = new Set(['open', 'order', 'guests', 'combine', 'move', 'close']);
 function canUseRegisterRoute(method, route, input, role) {
   if (registerRoutes.has(`${method} ${route}`)) return true;

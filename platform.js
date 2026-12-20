@@ -1,4 +1,6 @@
 const crypto = require('node:crypto');
+const { branchList, renameShop, saveBranchDetails } = require('./registers');
+const shopUsage = require('./shop-usage.json');
 
 const ownerSessionSeconds = 3600;
 
@@ -39,13 +41,31 @@ async function ownerRoute(req, res, route, send, readBody, actions, secure, prev
     const page = Math.min(Math.max(0, Number.parseInt(actions.query.page, 10) || 0), 100000);
     return send(res, 200, await actions.accounts(term, page));
   }
-  const account = /^accounts\/([1-9]\d{0,9})$/.exec(route);
-  if (account && req.method === 'PATCH') {
-    const { suspended } = (await readBody()) ?? {};
-    if (typeof suspended !== 'boolean') return fail(400, 'Choose whether to suspend the account');
-    return await actions.suspend(Number(account[1]), suspended)
-      ? send(res, 200, { ok: true })
-      : fail(404, 'Account not found');
+  const account = /^accounts\/([1-9]\d{0,9})(?:\/(branches\/([a-zA-Z0-9-]{1,64})|offers))?$/.exec(route);
+  if (account) {
+    const [, rawId, area, branchId] = account;
+    const id = Number(rawId);
+    if (id > 2147483647) return fail(404, 'Account not found');
+    if (!area && req.method === 'GET') {
+      const shop = await actions.shop(id);
+      return shop ? send(res, 200, shop) : fail(404, 'Account not found');
+    }
+    if (!area && req.method === 'PATCH') {
+      const { suspended } = (await readBody()) ?? {};
+      if (typeof suspended !== 'boolean') return fail(400, 'Choose whether to suspend the account');
+      return await actions.suspend(id, suspended)
+        ? send(res, 200, { ok: true })
+        : fail(404, 'Account not found');
+    }
+    let change;
+    if (!area && req.method === 'PUT') change = (shop, input) => renameShop(shop, input.name);
+    if (branchId && req.method === 'PATCH') change = (shop, input) => saveBranchDetails(shop, branchId, input);
+    if (area === 'offers' && req.method === 'POST') change = grantShopOffer;
+    if (change) {
+      const input = (await readBody()) ?? {};
+      const result = await actions.editShop(id, shop => change(shop, input));
+      return send(res, result.status, result.value);
+    }
   }
   if (route === 'codes' && req.method === 'GET') return send(res, 200, { codes: await actions.codes() });
   if (route === 'codes' && req.method === 'POST') {
@@ -70,6 +90,37 @@ async function ownerRoute(req, res, route, send, readBody, actions, secure, prev
   }
   return fail(404, 'Not found');
 
+}
+
+function platformShopDetails(shop) {
+  return { name: shop.shopName || '', branches: branchList(shop), grants: shop.platformGrants || [] };
+}
+
+function shopPublicIdentifiers(ids) {
+  const { '': storePublicId, ...branchPublicIds } = ids;
+  return { storePublicId, branchPublicIds };
+}
+
+function grantShopOffer(shop, input) {
+  const label = typeof input.label === 'string' ? input.label.trim() : '';
+  const { id, percent, branchId } = input;
+  if (typeof id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id) ||
+      !label || label.length > 80 || !Number.isInteger(percent) || percent < 1 || percent > 100) {
+    return { status: 400, value: { error: 'Enter an offer name and a discount from 1 to 100 percent' } };
+  }
+  const existing = shop.platformGrants?.find(offer => offer.id === id);
+  if (existing) {
+    if (existing.label !== label || existing.percent !== percent || existing.branchId !== branchId) {
+      return { status: 409, value: { error: 'This grant already exists with different details' } };
+    }
+    return { status: 200, value: existing };
+  }
+  if (branchId !== null && !branchList(shop).some(branch => branch.id === branchId)) {
+    return { status: 404, value: { error: 'Branch not found' } };
+  }
+  const grant = { id, label, percent, branchId, grantedAt: new Date().toISOString() };
+  (shop.platformGrants ||= []).push(grant);
+  return { status: 201, value: grant, save: true };
 }
 
 function normalizeCode(value) {
@@ -107,8 +158,12 @@ function recordActivity(shop, event) {
   };
 }
 
+function validUsageEvent(event) {
+  return typeof event === 'string' && Object.hasOwn(shopUsage, event);
+}
+
 const accountPageSize = 25;
 const publicAccount = (id, { username, email }, shop) => ({
-  id, username, email: email || '', name: shop.shopName || '', suspended: shop.platformSuspended === true, activity: shop.platformActivity || {},
+  id, username, email: email || '', name: shop.shopName || '', storePublicId: shop.publicIdentifiers[''], suspended: shop.platformSuspended === true, activity: shop.platformActivity || {},
 });
-module.exports = { ownerRoute, normalizeCode, redeemCode, activityType, recordActivity, accountPageSize, publicAccount };
+module.exports = { ownerRoute, platformShopDetails, shopPublicIdentifiers, normalizeCode, redeemCode, activityType, recordActivity, validUsageEvent, accountPageSize, publicAccount };

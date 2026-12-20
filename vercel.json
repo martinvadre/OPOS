@@ -4,7 +4,6 @@
   "trailingSlash": false,
   "alias": ["opos.vercel.app"],
   "redirects": [
-    { "source": "/", "destination": "/pos", "permanent": false },
     { "source": "/admin", "destination": "/manage", "permanent": false }
   ],
   "rewrites": [
