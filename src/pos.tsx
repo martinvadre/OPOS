@@ -259,6 +259,7 @@ export function App() {
     recordUsage(`screen:${tab}`)
   }, [accountId, authenticated, recordUsage, tab])
   const [search, setSearch] = useState('')
+  const [menuSearch, setMenuSearch] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
   const [menuSort, setMenuSort] = useState<{ key: 'name' | 'category' | 'priority'; direction: 'asc' | 'desc' }>({ key: 'priority', direction: 'asc' })
   const [reportSearch, setReportSearch] = useState('')
@@ -773,7 +774,7 @@ export function App() {
   const visibleCategories = Array.from(new Set(products.filter(product => !product.hidden).map(product => product.category || ''))).sort((a, b) => a.localeCompare(b))
   useEffect(() => { if (selectedCategory !== null && !visibleCategories.includes(selectedCategory)) setSelectedCategory(null) }, [products, selectedCategory])
   const matching = products.filter(p => !p.hidden && (selectedCategory === null || (p.category || '') === selectedCategory) && p.name.toLowerCase().includes(search.trim().toLowerCase())).sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority] || menuCollator.compare(a.name, b.name))
-  const sortedMenu = [...products].sort((a, b) => {
+  const sortedMenu = [...products].filter(product => product.name.toLowerCase().includes(menuSearch.trim().toLowerCase()) || (product.category || '').toLowerCase().includes(menuSearch.trim().toLowerCase())).sort((a, b) => {
     const comparison = menuSort.key === 'priority' ? priorityRank[a.priority] - priorityRank[b.priority] : menuCollator.compare(a[menuSort.key] || '', b[menuSort.key] || '')
     return comparison ? comparison * (menuSort.direction === 'asc' ? 1 : -1) : menuCollator.compare(a.name, b.name)
   })
@@ -1172,8 +1173,8 @@ export function App() {
                 }}
               />}
               {tab === 'dashboard' && <>
-                <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center"><PageHeading title="Promotions" /></div>
-                <Card className="mb-inset gap-inset border-0 bg-background p-inset shadow-sm">
+                <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center"><PageHeading title="Promotions" subtitle="Discounts and bundle offers applied at checkout" /></div>
+                <Card className="mb-inset gap-inset rounded-[14pt] p-inset">
                   <CardContent className="px-0">
                     <form onSubmit={savePromotion} className="grid gap-4 lg:grid-cols-3 lg:items-start">
                       <div className="space-y-2"><Label htmlFor="promotion-name">Name</Label><Input id="promotion-name" placeholder="Weekend special" value={promotionName} onChange={event => setPromotionName(event.target.value)} required maxLength={80} /></div>
@@ -1188,11 +1189,11 @@ export function App() {
                       </div>
                       <div className="flex min-w-0 items-end gap-3 lg:col-span-3">
                         <div className="min-w-0 flex-1 space-y-2"><Label htmlFor="promotion-categories">Applies to</Label><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button id="promotion-categories" type="button" variant="outline" className="w-full justify-between border-input"><span className="truncate">{promotionCategories === null ? 'All categories' : promotionCategories.length ? promotionCategories.map(category => category || 'Uncategorized').join(', ') : 'Choose categories'}</span><ChevronDown className="shrink-0" /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="start" sideOffset={5} className="z-50 max-h-[200pt] min-w-48 max-w-[calc(100vw-32px)] overflow-y-auto rounded-md bg-background p-1 shadow-md"><DropdownMenu.CheckboxItem checked={promotionCategories === null} onCheckedChange={() => setPromotionCategories(null)} onSelect={event => event.preventDefault()} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none focus:bg-accent"><span className="w-4 text-primary-ink"><DropdownMenu.ItemIndicator>✓</DropdownMenu.ItemIndicator></span>All categories</DropdownMenu.CheckboxItem><DropdownMenu.Separator className="my-1 h-px bg-border" />{visibleCategories.map(category => <DropdownMenu.CheckboxItem key={category} checked={promotionCategories?.includes(category) ?? false} onCheckedChange={checked => setPromotionCategories(current => checked ? [...(current || []), category] : (current || []).filter(value => value !== category))} onSelect={event => event.preventDefault()} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none focus:bg-accent"><span className="w-4 text-primary-ink"><DropdownMenu.ItemIndicator>✓</DropdownMenu.ItemIndicator></span>{category || 'Uncategorized'}</DropdownMenu.CheckboxItem>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
-                        <div className="flex shrink-0 gap-2">{editingPromotionId !== null && <Button type="button" variant="outline" onClick={resetPromotionForm}>Cancel</Button>}<Button type="submit" disabled={busy}>{editingPromotionId === null ? <><Plus /> Add</> : <><SquarePen /> Save changes</>}</Button></div>
+                        <div className="flex shrink-0 gap-2">{editingPromotionId !== null && <Button type="button" variant="outline" onClick={resetPromotionForm}>Cancel</Button>}<Button type="submit" disabled={busy}>{editingPromotionId === null ? <><Plus /> Add</> : <><SquarePen /> Save promotion</>}</Button></div>
                       </div>
                       {promotions.some(promotion => promotion.id === editingPromotionId && promotion.productIds && promotion.categories == null) && <p className="text-xs text-muted-foreground lg:col-span-3">Saving switches this promotion from selected items to the selected categories.</p>}
                 </form></CardContent></Card>
-                <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm"><CardContent className="px-0">{promotions.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Promotion</TableHead><TableHead>Discount</TableHead><TableHead>Uses</TableHead><TableHead>Applies to</TableHead><TableHead className="text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader><TableBody>{promotions.map(promotion => <TableRow key={promotion.id}><TableCell className="font-medium first:pl-inset"><span translate="no">{promotion.name}</span>{promotion.hidden && <span className="ml-2 text-xs font-normal text-muted-foreground">Hidden</span>}</TableCell><TableCell>{effectsOf(promotion).map(effectLabel).join(' + ')}</TableCell><TableCell><div className="whitespace-nowrap"><span>{promotion.usedCount || 0}</span><span className="text-muted-foreground"> / {promotion.usageLimit ?? 'Unlimited'}</span></div>{promotion.usageLimit != null && <span className="text-xs text-muted-foreground">{Math.max(0, promotion.usageLimit - (promotion.usedCount || 0))} <span>remaining</span></span>}</TableCell><TableCell>{promotion.categories ? promotion.categories.map(category => category || 'Uncategorized').join(', ') : promotion.productIds ? 'Selected items (previous scope)' : 'All categories'}</TableCell><TableCell className="text-right last:pr-inset"><div className="flex justify-end gap-2"><Button variant="ghost" size="icon-sm" className={`rounded-full ${promotion.hidden ? "text-muted-foreground hover:text-muted-foreground" : "text-primary-ink hover:text-primary-ink"}`} aria-label={`${promotion.hidden ? "Show" : "Hide"} ${promotion.name}`} onClick={() => togglePromotion(promotion)}>{promotion.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Edit ${promotion.name}`} onClick={() => editPromotion(promotion)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${promotion.name}`} onClick={() => setDeletingPromotionId(promotion.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody></Table> : <p className="p-inset text-sm text-muted-foreground">No promotions yet.</p>}</CardContent></Card>
+                <CardGroup><div className="mb-2 flex items-center gap-2 px-1"><TicketPercent className="size-4 text-primary-ink" /><span className="text-sm font-medium">Saved promotions</span><span className="rounded-full border-[0.75pt] border-border bg-white px-2 py-0.5 text-xs font-semibold tabular-nums">{promotions.length}</span></div><Card className="gap-0 overflow-hidden py-0"><CardContent className="px-0">{promotions.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Promotion</TableHead><TableHead>Discount</TableHead><TableHead>Uses</TableHead><TableHead>Applies to</TableHead><TableHead className="text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader><TableBody>{promotions.map(promotion => <TableRow key={promotion.id}><TableCell className="font-medium first:pl-inset"><span translate="no">{promotion.name}</span><span className="ml-2 inline-flex gap-1">{promotion.hidden ? <Badge variant="neutral">Hidden</Badge> : <Badge variant="success">Active</Badge>}{promotion.usageLimit != null && <Badge variant="brand">{Math.max(0, promotion.usageLimit - (promotion.usedCount || 0))} remaining</Badge>}</span></TableCell><TableCell>{effectsOf(promotion).map(effectLabel).join(' + ')}</TableCell><TableCell className="tabular-nums"><div className="whitespace-nowrap"><span>{promotion.usedCount || 0}</span><span className="text-muted-foreground"> / {promotion.usageLimit ?? 'Unlimited'}</span></div></TableCell><TableCell>{promotion.categories ? promotion.categories.map(category => category || 'Uncategorized').join(', ') : promotion.productIds ? 'Selected items (previous scope)' : 'All categories'}</TableCell><TableCell className="text-right last:pr-inset"><div className="flex justify-end gap-2"><Button variant="ghost" size="icon" className={`size-11 rounded-full ${promotion.hidden ? "text-muted-foreground hover:text-muted-foreground" : "text-primary-ink hover:text-primary-ink"}`} aria-label={`${promotion.hidden ? "Show" : "Hide"} ${promotion.name}`} onClick={() => togglePromotion(promotion)}>{promotion.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon" className="size-11 rounded-full" aria-label={`Edit ${promotion.name}`} onClick={() => editPromotion(promotion)}><SquarePen /></Button><Button variant="ghost" size="icon" className="size-11 rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${promotion.name}`} onClick={() => setDeletingPromotionId(promotion.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody></Table> : <p className="p-inset text-sm text-muted-foreground">No promotions yet.</p>}</CardContent></Card></CardGroup>
               </>}
               {tab === 'pos' && <>
                 <div className="mb-inset grid min-h-[calc(var(--radius-card)*2)] grid-cols-2 items-center gap-inset sm:grid-cols-3 lg:grid-cols-4"><div className="col-span-2 flex min-w-0 items-center gap-inset lg:col-span-3"><PageHeading title="POS" />{menuCategories.length > 0 && <CategorySelector categories={visibleCategories} value={selectedCategory} onChange={setSelectedCategory} />}</div><div className="relative col-span-2 sm:col-span-1"><Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search products" placeholder="Search your catalog..." value={search} onChange={event => setSearch(event.target.value)} className="h-11 w-full rounded-full border-[0.75pt] border-border bg-white ps-9 pe-4 shadow-[var(--shadow-control)]" /></div></div>
@@ -1231,10 +1232,10 @@ export function App() {
                   : [...current, item])
               }} />}
               {tab === 'inventory' && <>
-                <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] flex-wrap items-center justify-between gap-3"><PageHeading title="Menu" /><div className="flex flex-wrap items-center gap-2"><MenuImport names={products.map(product => product.name)} onError={error} onImport={async csv => { const result = await api<{ added: number; skipped: number }>('products/import', 'POST', { csv }); await refresh(); setNotice({ text: `${result.added} menu ${result.added === 1 ? 'item' : 'items'} added${result.skipped ? ` · ${result.skipped} skipped` : ''}`, error: false }) }} /><Button className="h-[calc(var(--radius-card)*2)] rounded-full has-[>svg]:px-inset" onClick={() => openProduct()}><Plus /> Add product</Button></div></div>
-                {products.length ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm">
+                <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] flex-wrap items-center justify-between gap-3"><PageHeading title="Menu" subtitle={`${products.length} products`} /><div className="flex flex-wrap items-center gap-2"><Input aria-label="Search menu" placeholder="Search menu…" value={menuSearch} onChange={event => setMenuSearch(event.target.value)} className="h-10 w-full rounded-[9pt] sm:w-52" /><MenuImport names={products.map(product => product.name)} onError={error} onImport={async csv => { const result = await api<{ added: number; skipped: number }>('products/import', 'POST', { csv }); await refresh(); setNotice({ text: `${result.added} menu ${result.added === 1 ? 'item' : 'items'} added${result.skipped ? ` · ${result.skipped} skipped` : ''}`, error: false }) }} /><Button className="h-10 rounded-[9pt] has-[>svg]:px-inset" onClick={() => openProduct()}><Plus /> Add product</Button></div></div>
+                {products.length ? <Card className="gap-0 overflow-hidden py-0">
                   <CardContent className="px-0"><Table><TableHeader><TableRow>{([{ key: 'name', label: 'Product', width: 'w-[24%] first:pl-inset' }, { key: 'category', label: 'Category', width: 'w-[14%]' }, { key: 'priority', label: 'Priority', width: 'w-[14%]' }] as const).map(column => <TableHead key={column.key} className={column.width} aria-sort={menuSort.key === column.key ? menuSort.direction === 'asc' ? 'ascending' : 'descending' : 'none'}><button type="button" className="inline-flex items-center gap-2 rounded-sm py-2 transition-colors hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring" aria-label={`Sort ${column.label.toLowerCase()} ${column.key === 'priority' ? menuSort.key === column.key && menuSort.direction === 'asc' ? 'Low to High' : 'High to Low' : menuSort.key === column.key && menuSort.direction === 'asc' ? 'Z to A' : 'A to Z'}`} onClick={() => sortMenu(column.key)}>{column.label}{menuSort.key !== column.key ? <ArrowUpDown className="size-3.5" aria-hidden="true" /> : menuSort.direction === 'asc' ? <ArrowUp className="size-3.5 text-primary-ink" aria-hidden="true" /> : <ArrowDown className="size-3.5 text-primary-ink" aria-hidden="true" />}</button></TableHead>)}<TableHead className="w-[12%]">Price</TableHead><TableHead className="w-[20%]">Add-ons</TableHead><TableHead className="w-[16%] text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader>
-                    <TableBody>{sortedMenu.map(product => <TableRow key={product.id} className={product.hidden ? 'text-muted-foreground' : undefined}><TableCell className="font-medium first:pl-inset"><span translate="no">{product.name}</span>{product.hidden && <span className="ml-2 text-xs font-normal text-muted-foreground">Hidden</span>}</TableCell><TableCell>{product.category || '—'}</TableCell><TableCell>{priorityLabel[product.priority]}</TableCell><TableCell>{money(product.price)}</TableCell><TableCell>{product.addons.length ? product.addons.map(addon => `${addon.name} ${money(addon.price)}`).join(', ') : '—'}</TableCell><TableCell className="text-right last:pr-2"><div className="flex items-center justify-end gap-2"><Button variant="ghost" size="icon-sm" className={`rounded-full ${product.hidden ? 'text-muted-foreground hover:text-muted-foreground' : 'text-primary-ink hover:text-primary-ink'}`} aria-label={`${product.hidden ? 'Show' : 'Hide'} ${product.name}`} onClick={() => api(`products/${product.id}`, 'PATCH', { hidden: !product.hidden }).then(refresh).catch(error)}>{product.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon-sm" className="translate-x-1 rounded-full" aria-label={`Edit ${product.name}`} onClick={() => openProduct(product)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Delete ${product.name}`} onClick={() => setDeletingId(product.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody>
+                    <TableBody>{sortedMenu.map(product => <TableRow key={product.id} className={product.hidden ? 'text-muted-foreground' : undefined}><TableCell className="font-medium first:pl-inset"><span translate="no">{product.name}</span>{product.hidden && <Badge variant="neutral" className="ml-2">Hidden</Badge>}</TableCell><TableCell>{product.category ? <Badge variant="neutral">{product.category}</Badge> : '—'}</TableCell><TableCell>{priorityLabel[product.priority]}</TableCell><TableCell className="tabular-nums">{money(product.price)}</TableCell><TableCell>{product.addons.length ? product.addons.map(addon => `${addon.name} ${money(addon.price)}`).join(', ') : '—'}</TableCell><TableCell className="text-right last:pr-2"><div className="flex items-center justify-end gap-2"><Button variant="ghost" size="icon" className={`size-11 rounded-full ${product.hidden ? 'text-muted-foreground hover:text-muted-foreground' : 'text-primary-ink hover:text-primary-ink'}`} aria-label={`${product.hidden ? 'Show' : 'Hide'} ${product.name}`} onClick={() => api(`products/${product.id}`, 'PATCH', { hidden: !product.hidden }).then(refresh).catch(error)}><span className="grid size-8 place-items-center rounded-full hover:bg-surface-subtle">{product.hidden ? <EyeOff /> : <Eye />}</span></Button><Button variant="ghost" size="icon" className="size-11 rounded-full" aria-label={`Edit ${product.name}`} onClick={() => openProduct(product)}><span className="grid size-8 place-items-center rounded-full hover:bg-surface-subtle"><SquarePen /></span></Button><Button variant="ghost" size="icon" className="size-11 rounded-full text-destructive hover:text-destructive" aria-label={`Delete ${product.name}`} onClick={() => setDeletingId(product.id)}><span className="grid size-8 place-items-center rounded-full hover:bg-surface-subtle"><Trash2 /></span></Button></div></TableCell></TableRow>)}</TableBody>
                   </Table></CardContent>
                 </Card> : <Card className="min-h-64 items-center justify-center border-0 bg-background shadow-sm"><CardContent className="flex flex-col items-center text-center"><span className="mb-4 grid size-12 place-items-center rounded-lg bg-primary/10 text-primary-ink"><Utensils className="size-5" /></span><h2 className="font-semibold">No products in your catalog</h2><p className="mt-1 text-sm text-muted-foreground">Add a product to make it available at the register.</p></CardContent></Card>}
               </>}
@@ -1296,13 +1297,13 @@ export function App() {
                 </>}
                 </>}
               </>}
-              {tab === 'settings' && <div className="settings-page grid gap-inset">
+              {tab === 'settings' && <div className="settings-page mx-auto grid max-w-[540pt] gap-6">
                 {billingPanel === 'settings' && <div className="flex min-h-[calc(var(--radius-card)*2)] items-center">
-                  <h1 className="text-[1.75rem] font-bold leading-tight tracking-tight">Settings</h1>
+                  <PageHeading title="Settings" subtitle="Store account, payment methods, and language" />
                 </div>}
               {!registerMode && billing?.enabled && billingPanel === 'plans' && <PlanPicker request={api} onBack={() => setBillingPanel('settings')} />}
               {!registerMode && billing?.enabled && (billingPanel === 'success' || billingPanel === 'confirming' || billingPanel === 'cancelled') && <BillingResult kind={billingPanel} onPos={() => { setBillingPanel('settings'); selectTab('pos') }} onBilling={() => setBillingPanel('settings')} onPlans={() => setBillingPanel('plans')} />}
-              {billingPanel === 'settings' && registerMode && <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+              {billingPanel === 'settings' && registerMode && <Card className="gap-inset p-inset">
                 <CardContent className="flex flex-wrap items-center justify-between gap-3 px-0">
                   <h2 className="font-semibold">Device access</h2>
                   <div className="flex flex-wrap gap-2">
@@ -1313,16 +1314,16 @@ export function App() {
               </Card>}
               {billingPanel === 'settings' && !registerMode && <>
                 <ShopManagement request={api} branchId={branchId} initialCode={pairingCode} />
-                <div className="grid gap-inset">
-                  {billing?.enabled && <BillingCard billing={billing} request={api} onPlans={() => setBillingPanel('plans')} />}
-                  {settingsLoaded && settingsEmail && emailVerified === false && <Card className="gap-3 border-0 bg-background p-inset shadow-sm">
+                <div className="grid gap-6">
+                  <p className="mb-2 px-1 text-xs font-medium text-muted-foreground">Account</p>
+                  {settingsLoaded && settingsEmail && emailVerified === false && <Card className="gap-3 p-inset">
                     <CardHeader className="px-0"><CardTitle className="text-primary-ink">Email verification</CardTitle></CardHeader>
                     <CardContent className="space-y-3 px-0">
                       <p className="text-sm text-foreground">Your email is not verified yet. You can keep using OPOS. Verify it so we know this inbox is yours.</p>
                       <Button type="button" className="min-h-[44pt] px-[12pt]" disabled={busy} onClick={resendVerification}>Resend verification email</Button>
                     </CardContent>
                   </Card>}
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                  <Card className="gap-inset p-inset">
                     <CardHeader className="px-0"><CardTitle>Email</CardTitle></CardHeader>
                     <CardContent className="px-0">
                       <form onSubmit={saveEmail} className="max-w-[420pt] space-y-3">
@@ -1339,7 +1340,7 @@ export function App() {
                       </form>
                     </CardContent>
                   </Card>
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                  <Card className="gap-inset p-inset">
                     <CardHeader className="px-0"><CardTitle>Password</CardTitle></CardHeader>
                     <CardContent className="px-0">
                       <form onSubmit={changePassword} className="max-w-[420pt] space-y-3">
@@ -1350,14 +1351,22 @@ export function App() {
                       </form>
                     </CardContent>
                   </Card>
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                  <Card className="gap-inset p-inset">
+                    <CardContent className="flex flex-wrap items-center justify-between gap-3 px-0">
+                      <h2 className="font-semibold">Sign out</h2>
+                      <Button type="button" variant="outline" className="border-[var(--status-danger-bg)] text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)]" onClick={logout}><LogOut /> Sign out</Button>
+                    </CardContent>
+                  </Card>
+                  <p className="mb-2 px-1 text-xs font-medium text-muted-foreground">Payments</p>
+                  {billing?.enabled && <BillingCard billing={billing} request={api} onPlans={() => setBillingPanel('plans')} />}
+                  <Card className="gap-inset p-inset">
                     <CardHeader className="px-0"><CardTitle>PromptPay</CardTitle></CardHeader>
                     <CardContent className="space-y-3 px-0">
                       <Label htmlFor="promptpay-enabled" className="inline-flex min-h-11 items-center gap-2"><input id="promptpay-enabled" type="checkbox" className="size-4 accent-primary" checked={promptpayEnabled} disabled={busy || !settingsLoaded} onChange={event => togglePromptpay(event.target.checked)} />Use PromptPay</Label>
                       {promptpayEnabled && <form onSubmit={savePromptpay} className="max-w-[420pt] space-y-2"><Label htmlFor="promptpay-id">Phone or national ID</Label><div className="flex items-center gap-2"><Input id="promptpay-id" inputMode="numeric" value={settingsLoaded ? promptpayId : ''} readOnly={!editingPromptpay} className={`min-w-0 flex-1 ${!editingPromptpay ? 'text-muted-foreground' : ''}`} onChange={event => setPromptpayId(event.target.value)} pattern="(0[0-9]{9}|[0-9]{13})?" placeholder={!settingsLoaded ? 'Loading…' : editingPromptpay ? '10-digit phone or 13-digit ID' : 'Not set'} /><div className="flex shrink-0 items-center"><div aria-hidden={!editingPromptpay} className={`overflow-hidden transition-[width,opacity] duration-300 ease-in-out motion-reduce:transition-none ${editingPromptpay ? 'w-20 opacity-100' : 'w-0 opacity-0'}`}><div className="pr-2"><Button type="button" variant="outline" className="w-full px-2 text-destructive hover:bg-destructive hover:text-white" disabled={busy || !editingPromptpay} tabIndex={editingPromptpay ? 0 : -1} onClick={() => { setPromptpayId(promptpayBeforeEdit.current); setEditingPromptpay(false) }}>Cancel</Button></div></div><Button type="submit" className="w-16 px-2" disabled={busy || !settingsLoaded}>{editingPromptpay ? 'Save' : 'Edit'}</Button></div></div></form>}
                     </CardContent>
                   </Card>
-                  {!promptpayEnabled && settingsLoaded && <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                  {!promptpayEnabled && settingsLoaded && <Card className="gap-inset p-inset">
                     <CardHeader className="px-0"><CardTitle>Other payment methods</CardTitle></CardHeader>
                     <CardContent className="px-0">
                       <form onSubmit={saveManualPayments} className="max-w-[420pt] space-y-3">
@@ -1367,28 +1376,23 @@ export function App() {
                       </form>
                     </CardContent>
                   </Card>}
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                  <p className="mb-2 px-1 text-xs font-medium text-muted-foreground">Preferences</p>
+                  <Card className="gap-inset p-inset">
                     <CardHeader className="px-0"><CardTitle>Restaurant</CardTitle></CardHeader>
                     <CardContent className="px-0">
                       <Label htmlFor="dine-in-enabled" className="inline-flex min-h-11 items-center gap-2"><input id="dine-in-enabled" type="checkbox" className="size-4 accent-primary" checked={restaurantEnabled} disabled={busy} onChange={event => toggleRestaurant(event.target.checked)} />Restaurant with dine-in tables</Label>
                     </CardContent>
                   </Card>
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                  <Card className="gap-inset p-inset">
                     <CardHeader className="px-0"><CardTitle>Language</CardTitle></CardHeader>
                     <CardContent className="px-0">
                       <DropdownMenu.Root>
-                        <DropdownMenu.Trigger asChild><Button type="button" variant="outline" aria-label={language === 'th' ? 'ภาษา: ไทย' : 'Language: English'} className="w-36 justify-between text-foreground">{language === 'th' ? 'ไทย' : 'English'}<ChevronDown /></Button></DropdownMenu.Trigger>
+                        <DropdownMenu.Trigger asChild><Button type="button" variant="outline" aria-label={language === 'th' ? 'ภาษา: ไทย' : 'Language: English'} className="h-10 w-36 justify-between rounded-[9pt] text-foreground">{language === 'th' ? 'ไทย' : 'English'}<ChevronDown /></Button></DropdownMenu.Trigger>
                         <DropdownMenu.Portal><DropdownMenu.Content align="start" sideOffset={5} className="z-70 min-w-36 rounded-md bg-background p-1 shadow-lg">
                           <DropdownMenu.Item onSelect={() => setLanguage('en')} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent">English</DropdownMenu.Item>
                           <DropdownMenu.Item onSelect={() => setLanguage('th')} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent">ไทย</DropdownMenu.Item>
                         </DropdownMenu.Content></DropdownMenu.Portal>
                       </DropdownMenu.Root>
-                    </CardContent>
-                  </Card>
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
-                    <CardContent className="flex flex-wrap items-center justify-between gap-3 px-0">
-                      <h2 className="font-semibold">Sign out</h2>
-                      <Button type="button" variant="outline" className="text-destructive hover:bg-destructive hover:text-white" onClick={logout}><LogOut /> Sign out</Button>
                     </CardContent>
                   </Card>
                 </div>

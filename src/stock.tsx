@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Badge } from '@/components/ui/badge'
 import { money as formatMoney } from '@/money'
 
 const units = ['pcs', 'ml', 'g', 'oz'] as const
@@ -149,15 +150,18 @@ export function StockPage({ stock, savePurchase, saveEdit, removeItem, sharedIte
 
   return <>
     <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] flex-wrap items-center justify-between gap-3">
-      <h1 className="text-[21pt] font-bold leading-tight tracking-tight">Stock</h1>
+      <div className="min-w-0">
+        <h1 className="text-[18pt] font-semibold leading-tight tracking-tight text-foreground sm:text-[21pt]">Stock</h1>
+        <p className="mt-0.5 text-sm text-muted-foreground">Ingredients and packaging tracked across recipes</p>
+      </div>
       <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
         <Input type="search" aria-label="Search stock" placeholder="Search stock…"
-          className="h-[calc(var(--radius-card)*2)] min-w-32 flex-1 rounded-full border-0 bg-background px-4 shadow-sm sm:w-60"
+          className="h-11 min-w-32 flex-1 rounded-full sm:w-60"
           value={search} onChange={event => setSearch(event.target.value)} />
-        {!sharedItems && <Button className="h-[calc(var(--radius-card)*2)] shrink-0 rounded-full" onClick={() => startPurchase(null)}><Plus />Add stock item</Button>}
+        {!sharedItems && <Button className="h-11 shrink-0 rounded-[9pt]" onClick={() => startPurchase(null)}><Plus />Add stock item</Button>}
       </div>
     </div>
-    <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm">
+    <Card className="gap-0 overflow-hidden py-0">
       <CardContent className="px-0">{visibleStock.length ? <Table>
         <TableHeader><TableRow>
           <TableHead className="w-[26%] first:pl-inset">Stock item</TableHead>
@@ -172,7 +176,7 @@ export function StockPage({ stock, savePurchase, saveEdit, removeItem, sharedIte
           return <TableRow key={item.id}>
           <TableCell className="font-medium first:pl-inset"><span translate="no">{item.name}</span></TableCell>
           <TableCell>{item.category ? <span translate="no">{item.category}</span> : <span className="text-muted-foreground">Uncategorized</span>}</TableCell>
-          <TableCell className={item.quantity < 0 ? 'font-semibold text-destructive' : ''}>{formatQuantity.format(item.quantity)} {unitLabel(item.unit)}</TableCell>
+          <TableCell className={`tabular-nums ${item.quantity <= 0 ? 'font-semibold text-destructive' : ''}`}><span className="inline-flex items-center gap-2">{formatQuantity.format(item.quantity)} {unitLabel(item.unit)}{item.quantity <= 0 ? <Badge variant="danger">Out of stock</Badge> : <Badge variant="success">In stock</Badge>}</span></TableCell>
           <TableCell>
             <div className="flex flex-wrap gap-x-2 gap-y-1">
               {packs.map(pack => <span key={pack.packSize} className="whitespace-nowrap">{formatQuantity.format(pack.packCount)} × {formatQuantity.format(pack.packSize)} {unitLabel(item.unit)}</span>)}
@@ -182,9 +186,9 @@ export function StockPage({ stock, savePurchase, saveEdit, removeItem, sharedIte
           </TableCell>
           <TableCell className="text-right last:pr-2">
             <div className="flex justify-end gap-1">
-              <Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Edit ${item.name}`} title="Edit stock item" onClick={() => startEdit(item)}><SquarePen /></Button>
-              <Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Restock ${item.name}`} title="Restock" onClick={() => startPurchase(item)}><PackagePlus /></Button>
-              {removeItem && <Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${item.name}`} title="Remove stock item" onClick={() => { setError(''); setRemoving(item) }}><Trash2 /></Button>}
+              <Button variant="ghost" size="icon" className="size-11 rounded-full" aria-label={`Edit ${item.name}`} title="Edit stock item" onClick={() => startEdit(item)}><span className="grid size-8 place-items-center rounded-full hover:bg-surface-subtle"><SquarePen /></span></Button>
+              <Button variant="ghost" size="icon" className="size-11 rounded-full" aria-label={`Restock ${item.name}`} title="Restock" onClick={() => startPurchase(item)}><span className="grid size-8 place-items-center rounded-full hover:bg-surface-subtle"><PackagePlus /></span></Button>
+              {removeItem && <Button variant="ghost" size="icon" className="size-11 rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${item.name}`} title="Remove stock item" onClick={() => { setError(''); setRemoving(item) }}><span className="grid size-8 place-items-center rounded-full hover:bg-surface-subtle"><Trash2 /></span></Button>}
             </div>
           </TableCell>
         </TableRow>})}</TableBody>

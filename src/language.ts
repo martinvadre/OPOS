@@ -136,6 +136,13 @@ export const thai: Record<string, string> = {
   'Promotion has no uses remaining. Choose another promotion.': 'สิทธิ์โปรโมชันนี้หมดแล้ว กรุณาเลือกโปรโมชันอื่น',
   'Enter a total use limit from 1 to 1,000,000': 'กรอกจำนวนสิทธิ์ตั้งแต่ 1 ถึง 1,000,000',
   'Promotions': 'โปรโมชัน', 'Promotion': 'โปรโมชัน', 'Name': 'ชื่อ', 'Type': 'ประเภท',
+  'Discounts and bundle offers applied at checkout': 'ส่วนลดและชุดโปรโมชันที่ใช้ตอนชำระเงิน',
+  'Saved promotions': 'โปรโมชันที่บันทึกไว้', 'Save promotion': 'บันทึกโปรโมชัน',
+  'Search menu': 'ค้นหาเมนู', 'Search menu…': 'ค้นหาเมนู…',
+  'Ingredients and packaging tracked across recipes': 'วัตถุดิบและบรรจุภัณฑ์ที่ติดตามในสูตร',
+  'Out of stock': 'หมด', 'In stock': 'มีของ',
+  'Store account, payment methods, and language': 'บัญชีร้าน วิธีชำระเงิน และภาษา',
+  'Account': 'บัญชี', 'Payments': 'การรับชำระเงิน', 'Preferences': 'การตั้งค่า',
   'Amount (฿)': 'จำนวนเงิน (฿)', 'Percent (%)': 'เปอร์เซ็นต์ (%)', 'Free add-on': 'ของเพิ่มฟรี',
   'Choose add-on': 'เลือกของเพิ่ม', 'Applies to': 'ใช้กับ', 'All categories': 'ทุกหมวดหมู่',
   'Choose categories': 'เลือกหมวดหมู่', 'Uncategorized': 'ไม่มีหมวดหมู่', 'None': 'ไม่มี',
@@ -391,6 +398,8 @@ export function translate(value: string) {
       .replace(/^Add one (.+)$/, 'เพิ่ม $1 อีก 1')
       .replace(/^Remove (.+)$/, 'ลบ $1')
       .replace(/^(\d+) in basket$/, 'ในตะกร้า $1')
+      .replace(/^(\d+) products$/, '$1 รายการ')
+      .replace(/^(\d+) remaining$/, 'เหลือ $1')
       .replace(/^Compared with (.+)$/, 'เทียบกับ $1')
   return match[1] + translated + match[3]
 }
