@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { money as formatMoney } from '@/money'
 
 const units = ['pcs', 'ml', 'g', 'oz'] as const
 type Unit = typeof units[number]
@@ -25,8 +26,6 @@ export type StockItem = {
 }
 export type RecipeLine = { stockId: number; quantity: number; displayUnit?: MeasurementUnit }
 
-const currency = new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' })
-const formatMoney = (satang: number) => currency.format(satang / 100)
 const formatQuantity = new Intl.NumberFormat('th-TH', { maximumFractionDigits: 3 })
 
 export function RecipeEditor({ stock, recipe, onChange, id = 'product-stock-recipe', label = 'Stock recipe', stockCategory }: {

@@ -9,6 +9,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
+import { money } from '@/money'
 
 export type TableGrid = { columns: number; rows: number }
 export type TableItem = { id: number; quantity: number; addons: number[] }
@@ -31,7 +32,6 @@ type Props = {
   lineTotal: (item: TableItem) => number
   onError: (error: unknown) => void
 }
-const money = (amount: number) => new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' }).format(amount / 100)
 
 function TableShape({ name, seats, size, chairLayout, rotation, occupied }: Pick<DiningTable, 'name' | 'seats' | 'size' | 'chairLayout' | 'rotation'> & { occupied: boolean }) {
   const vertical = rotation === 90

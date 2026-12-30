@@ -6,7 +6,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } fr
 import type shopUsage from '../shop-usage.json'
 import { RefreshCw } from 'lucide-react'
 import { createPortal } from 'react-dom'
-import { Ellipsis, LayoutDashboard, CircleCheck, CircleAlert, ArrowUp, ArrowDown, ArrowUpDown, Delete, Utensils, CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronLeft, ChevronRight, ConciergeBell, Download, Eye, EyeOff, TicketPercent, LogOut, Package, Boxes, Plus, Settings, ShoppingCart, SquarePen, Trash2, Minus, X } from 'lucide-react'
+import { Ellipsis, LayoutDashboard, CircleCheck, CircleAlert, ArrowUp, ArrowDown, ArrowUpDown, Delete, Utensils, CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ConciergeBell, Download, Eye, EyeOff, TicketPercent, LogOut, Package, Boxes, Plus, Settings, ShoppingCart, SquarePen, Trash2, Minus, X } from 'lucide-react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import * as Popover from '@radix-ui/react-popover'
 import cocoaImg from '@/assets/cocoa.png'
@@ -37,6 +37,7 @@ import { DashboardPage } from '@/dashboard'
 import type { CostSale, Expense } from '@/finance'
 import { CategorySelector } from '@/category-selector'
 import { applyLanguage, type Language } from '@/language'
+import { money } from '@/money'
 
 type Addon = { name: string; price: number; recipe?: RecipeLine[] }
 type Priority = 'high' | 'medium' | 'low'
@@ -91,8 +92,6 @@ const productDraft = (value: ProductForm) => JSON.stringify({
   addons: value.addons.map(({ name, price, recipe }) => ({ name, price, recipe })),
 })
 const cartKey = (item: CartItem) => `${item.id}:${item.addons.join(',')}`
-const baht = new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' })
-const money = (satang: number) => baht.format(satang / 100)
 const paymentLabel = (payment: string) => payment === 'cash' ? 'Cash' : payment === 'promptpay' ? 'PromptPay' : payment.startsWith('manual:') ? payment.slice(7) : payment
 const menuCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 const priorityRank: Record<Priority, number> = { high: 0, medium: 1, low: 2 }
@@ -1096,27 +1095,38 @@ export function App() {
 
   return (
     <SidebarProvider defaultOpen={false} className="min-h-dvh" style={{ '--sidebar-width': '156pt', '--sidebar-width-icon': '48pt' } as React.CSSProperties}>
-      <header className="pointer-events-auto fixed inset-x-0 top-0 z-40 flex h-16 items-center border-b border-border bg-sidebar pl-2 pr-inset text-sidebar-foreground md:hidden">
-        <SidebarTrigger className="size-10 shrink-0 rounded-lg text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&_svg]:!size-6" />
-        <span className="ml-2 text-xl font-extrabold tracking-[-.04em] text-sidebar-foreground">OPOS</span>
+      <header className="pointer-events-auto fixed inset-x-0 top-0 z-40 flex h-14 items-center border-b-[0.75pt] border-border bg-white/95 pl-2 pr-inset text-foreground backdrop-blur-sm md:hidden">
+        <SidebarTrigger className="size-11 shrink-0 rounded-lg text-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&_svg]:!size-6" />
+        <span className="ml-2 text-xl font-extrabold tracking-[-.04em] text-foreground">OPOS</span>
+        <span aria-hidden="true" className="ml-2 size-2 rounded-full bg-emerald-500" />
       </header>
       <Sidebar className="!top-16 !bottom-0 !h-auto border-sidebar-border bg-sidebar text-sidebar-foreground md:!top-0">
         <SidebarContent className="pt-4 md:pt-3">
-          <div className="hidden h-10 shrink-0 items-center gap-2 overflow-hidden pl-3 md:flex">
+          <div className="hidden h-10 shrink-0 items-center gap-2 overflow-hidden pl-3 pr-2 md:flex">
             <span role="img" aria-label="OPOS" className="size-10 flex-none bg-primary mask-[url(/assets/opos-sidebar.png)] mask-contain mask-center mask-no-repeat" />
-            <span aria-hidden="true" className="min-w-0 max-w-[96pt] overflow-hidden text-xl font-extrabold tracking-[-.04em] whitespace-nowrap text-sidebar-foreground transition-[max-width,opacity] duration-200 ease-in-out group-data-[collapsible=icon]:max-w-0 group-data-[collapsible=icon]:opacity-0">OPOS</span>
+            <span aria-hidden="true" className="min-w-0 max-w-[96pt] overflow-hidden text-xl font-extrabold tracking-[-.04em] whitespace-nowrap text-foreground transition-[max-width,opacity] duration-200 ease-in-out group-data-[collapsible=icon]:max-w-0 group-data-[collapsible=icon]:opacity-0">OPOS</span>
+            <SidebarTrigger className="ml-auto hidden size-8 rounded-[8pt] border-[0.75pt] border-border bg-white text-muted-foreground shadow-[var(--shadow-control)] hover:text-foreground md:inline-flex group-data-[collapsible=icon]:hidden">
+              <ChevronsLeft className="size-4" />
+            </SidebarTrigger>
           </div>
           <SidebarMenu className="gap-2 px-3">
-            {navigationItems.map(({ key, label, icon: Icon }) => (
-              <SidebarMenuItem key={key}>
-                <SidebarMenuButton closeOnSelect className="h-10 px-3 !transition-none group-data-[collapsible=icon]:!h-10 group-data-[collapsible=icon]:!w-full group-data-[collapsible=icon]:!p-3" isActive={tab === key} onClick={() => selectTab(key)} aria-label={label}>
-                  <Icon /><span className="transition-opacity duration-200 ease-linear group-data-[collapsible=icon]:opacity-0">{label}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
+            {(['Operations', 'Management'] as const).map(section => {
+              const items = navigationItems.filter(item => section === 'Operations' ? item.key === 'pos' || item.key === 'tables' : item.key !== 'pos' && item.key !== 'tables')
+              if (!items.length) return null
+              return <div key={section} className="contents">
+                <p className="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground group-data-[collapsible=icon]:hidden">{section}</p>
+                {items.map(({ key, label, icon: Icon }) => (
+                  <SidebarMenuItem key={key}>
+                    <SidebarMenuButton closeOnSelect className="h-10 px-3 !transition-none group-data-[collapsible=icon]:!h-10 group-data-[collapsible=icon]:!w-full group-data-[collapsible=icon]:!p-3" isActive={tab === key} onClick={() => selectTab(key)} aria-label={label}>
+                      <Icon /><span className="transition-opacity duration-200 ease-linear group-data-[collapsible=icon]:opacity-0">{label}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+              </div>
+            })}
           </SidebarMenu>
         </SidebarContent>
-        <SidebarFooter className="px-3 py-4 md:py-3">
+        <SidebarFooter className="border-t-[0.75pt] border-sidebar-border/80 px-3 py-4 pt-3 md:py-3">
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton closeOnSelect className="h-10 px-3 !transition-none group-data-[collapsible=icon]:!h-10 group-data-[collapsible=icon]:!w-full group-data-[collapsible=icon]:!p-3" isActive={tab === 'settings'} onClick={() => selectTab('settings')} aria-label="Settings">
@@ -1126,7 +1136,7 @@ export function App() {
           </SidebarMenu>
           <div className="flex items-center gap-2">
               {!registerMode && <ShopSwitcher profiles={profiles} active={profiles.find(profile => profile.id === ownerProfileId)} refresh={refreshProfiles} select={profile => selectProfile(profile.id, true)} signIn={addShopProfile} />}
-            <SidebarTrigger className="hidden size-10 shrink-0 p-0 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:inline-flex">
+            <SidebarTrigger className="hidden size-9 shrink-0 p-0 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:inline-flex group-data-[collapsible=icon]:inline-flex md:group-data-[state=expanded]:hidden">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <rect x="3" y="3" width="18" height="18" rx="2" />
                 <path d="M9 7v10" />
@@ -1135,7 +1145,7 @@ export function App() {
           </div>
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset className={`min-h-dvh min-w-0 bg-app-background pt-16 ${tab === 'pos' ? 'pb-[calc(152px+env(safe-area-inset-bottom))]' : 'pb-[calc(64px+env(safe-area-inset-bottom))]'} md:py-0`}>
+      <SidebarInset className={`min-h-dvh min-w-0 bg-canvas pt-14 ${tab === 'pos' ? 'pb-[calc(152px+env(safe-area-inset-bottom))]' : 'pb-[calc(64px+env(safe-area-inset-bottom))]'} md:py-0 md:pt-0`}>
         {billing?.enabled && !registerMode && <BillingBanner billing={billing} request={api} />}
         <div className="mx-auto w-full max-w-[1080pt] p-inset">
           {notification}
@@ -1417,10 +1427,10 @@ export function App() {
         </button>
         <Button disabled={!cart.length || busy} onClick={prepareCheckout}>Checkout</Button>
       </div>}
-      <nav aria-label="Mobile navigation" className="fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-background px-2 pb-[env(safe-area-inset-bottom)] md:hidden">
+      <nav aria-label="Mobile navigation" className="fixed inset-x-0 bottom-0 z-40 flex border-t-[0.75pt] border-border bg-white/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm md:hidden">
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-8 aspect-square -translate-x-1/2 -translate-y-1/2 rounded-[14px] bg-primary/10 transition-[left] duration-250 ease-in-out motion-reduce:transition-none"
+          className="pointer-events-none absolute top-8 aspect-square -translate-x-1/2 -translate-y-1/2 rounded-[14px] bg-primary-soft transition-[left] duration-250 ease-in-out motion-reduce:transition-none"
           style={{
             left: `calc(8px + (100% - 16px) * ${(mobileActiveIndex + 0.5) / (mobileNavigationItems.length + 1)})`,
             width: `min(48px, calc((100% - 16px) / ${mobileNavigationItems.length + 1} - 16px))`,
@@ -1555,8 +1565,11 @@ export function App() {
   )
 }
 
-function PageHeading({ title }: { title: string }) {
-  return <h1 className="text-[21pt] font-bold leading-tight tracking-tight">{title}</h1>
+function PageHeading({ title, subtitle }: { title: string; subtitle?: string }) {
+  return <div className="min-w-0">
+    <h1 className="text-[18pt] font-semibold leading-tight tracking-tight text-foreground sm:text-[21pt]">{title}</h1>
+    {subtitle && <p className="mt-0.5 text-sm text-muted-foreground">{subtitle}</p>}
+  </div>
 }
 
 function SalesChart({ data, title }: { data: { day: string; total: number; bills: number }[]; title: string }) {

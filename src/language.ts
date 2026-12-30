@@ -86,6 +86,7 @@ export const thai: Record<string, string> = {
   'Enter a valid stock quantity': 'กรอกยอดสต็อกที่ถูกต้อง',
   'Settings': 'ตั้งค่า', 'Language': 'ภาษา', 'English': 'อังกฤษ', 'Thai': 'ไทย',
   'POS': 'ขายสินค้า', 'Tables': 'โต๊ะ', 'Reports': 'รายงาน', 'Menu': 'เมนู', 'Dashboard': 'ภาพรวม',
+  'Operations': 'งานขาย', 'Management': 'จัดการร้าน',
   'Admin sign-in': 'เข้าสู่ระบบผู้ดูแล', 'Sign in with your register owner credentials.': 'เข้าสู่ระบบด้วยบัญชีเจ้าของร้าน', 'Open Admin': 'เปิดหน้าจัดการร้าน', 'Admin sign-in required': 'กรุณาเข้าสู่ระบบผู้ดูแล',
   'Welcome back': 'ยินดีต้อนรับกลับ', 'Create an account': 'สร้างบัญชี', 'Set up POS': 'ตั้งค่าเครื่องขาย',
   'Link this device': 'เชื่อมต่ออุปกรณ์นี้', 'Point of sale for your shop.': 'ระบบขายหน้าร้านของคุณ',
@@ -378,6 +379,11 @@ export function translate(value: string) {
       .replace(/^Add (\d+) items?$/, 'เพิ่ม $1 รายการ')
       .replace(/^Payment method (\d+)$/, 'วิธีชำระเงินที่ $1')
       .replace(/^Remove payment method (\d+)$/, 'ลบวิธีชำระเงินที่ $1')
+      .replace(/^Total: (.+)$/, 'รวม: $1')
+      .replace(/^Sale #(\d+) recorded: (.+)$/, 'บันทึกการขาย #$1 แล้ว: $2')
+      .replace(/^Add to basket · (.+)$/, 'เพิ่มลงตะกร้า · $1')
+      .replace(/^Remove (.+)$/, 'ลบ $1')
+      .replace(/^(\d+) in basket$/, 'ในตะกร้า $1')
   return match[1] + translated + match[3]
 }
 

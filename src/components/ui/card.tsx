@@ -6,7 +6,7 @@ function Card({ className, ...props }: React.ComponentProps<"div">) {
     <div
       data-slot="card"
       className={cn(
-        "flex flex-col gap-inset rounded-card border-[0.75pt] bg-card py-inset text-card-foreground shadow-sm",
+        "flex flex-col gap-inset rounded-[14pt] border-[0.75pt] border-border bg-card py-inset text-card-foreground shadow-[var(--shadow-card)]",
         className
       )}
       {...props}
@@ -74,7 +74,17 @@ function CardFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card-footer"
-      className={cn("flex items-center px-inset [.border-t]:pt-inset", className)}
+      className={cn("flex items-center px-inset [.border-t]:border-t-[0.75pt] [.border-t]:border-border/70 [.border-t]:pt-3", className)}
+      {...props}
+    />
+  )
+}
+
+function CardGroup({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="card-group"
+      className={cn("rounded-[16pt] border-[0.75pt] border-border/80 bg-surface-tinted p-2.5", className)}
       {...props}
     />
   )
@@ -88,4 +98,5 @@ export {
   CardAction,
   CardDescription,
   CardContent,
+  CardGroup,
 }
