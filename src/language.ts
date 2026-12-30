@@ -181,6 +181,7 @@ export const thai: Record<string, string> = {
   'The product will leave the catalog. Past sales remain available.': 'สินค้าจะถูกลบจากเมนู แต่ประวัติการขายยังอยู่',
   'It will no longer appear at checkout. Past sales remain available.': 'สินค้าจะไม่ปรากฏตอนขาย แต่ประวัติการขายยังอยู่',
   'Clear': 'ล้าง', 'No add-ons': 'ไม่มีของเพิ่ม', 'No items added yet': 'ยังไม่มีสินค้าในตะกร้า',
+  'Basket': 'ตะกร้า', 'Clear basket': 'ล้างตะกร้า', 'Basket cleared': 'ล้างตะกร้าแล้ว', 'Undo': 'เลิกทำ',
   'Select a product to start this sale.': 'เลือกสินค้าเพื่อเริ่มขาย', 'Subtotal': 'ยอดก่อนส่วนลด',
   'Total': 'รวม', 'Update order': 'อัปเดตรายการ', 'Checkout': 'ชำระเงิน',
   'Choose any add-ons for this item.': 'เลือกของเพิ่มสำหรับสินค้านี้',
@@ -386,6 +387,8 @@ export function translate(value: string) {
       .replace(/^Total: (.+)$/, 'รวม: $1')
       .replace(/^Sale #(\d+) recorded: (.+)$/, 'บันทึกการขาย #$1 แล้ว: $2')
       .replace(/^Add to basket · (.+)$/, 'เพิ่มลงตะกร้า · $1')
+      .replace(/^Remove one (.+)$/, 'ลด $1 ลง 1')
+      .replace(/^Add one (.+)$/, 'เพิ่ม $1 อีก 1')
       .replace(/^Remove (.+)$/, 'ลบ $1')
       .replace(/^(\d+) in basket$/, 'ในตะกร้า $1')
       .replace(/^Compared with (.+)$/, 'เทียบกับ $1')
