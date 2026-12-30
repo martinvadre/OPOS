@@ -202,12 +202,16 @@ export const thai: Record<string, string> = {
   'Discounts given': 'ส่วนลดที่ให้', 'Items sold': 'จำนวนสินค้าที่ขาย',
   'No sales in the previous period': 'ไม่มีการขายในช่วงก่อนหน้า',
   'Sales report': 'รายงานการขาย', 'Menu report': 'รายงานเมนู', 'Today': 'วันนี้', 'Yesterday': 'เมื่อวาน',
+  'Report views': 'มุมมองรายงาน', 'Key metrics': 'ตัวชี้วัดหลัก', 'Sales': 'รายการขาย',
+  'Compared with': 'เทียบกับ',
+  'Profit after discounts, ingredient costs, and shared expenses': 'กำไรหลังหักส่วนลด ต้นทุนวัตถุดิบ และค่าใช้จ่ายส่วนกลาง',
   'No matching sales': 'ไม่พบรายการขายที่ตรงกัน', 'No sales yet': 'ยังไม่มีรายการขาย',
   'Search sales': 'ค้นหารายการขาย', 'Search items or sale number...': 'ค้นหาสินค้าหรือเลขที่รายการ...',
   'All payments': 'ทุกวิธีชำระเงิน', 'Download sales report CSV': 'ดาวน์โหลดรายงานการขาย CSV',
   'Previous month': 'เดือนก่อนหน้า', 'Next month': 'เดือนถัดไป',
   'Sun': 'อา.', 'Mon': 'จ.', 'Tue': 'อ.', 'Wed': 'พ.', 'Thu': 'พฤ.', 'Fri': 'ศ.', 'Sat': 'ส.',
   'Items': 'รายการ', 'Menu item': 'สินค้า', 'Quantity sold': 'จำนวนที่ขาย',
+  'Edited': 'แก้ไขแล้ว', 'Voided': 'ยกเลิกแล้ว',
   'Date': 'วันที่', 'Filter': 'กรอง', 'Select': 'เลือก',
   'Choose a date range of up to 366 days.': 'เลือกช่วงวันที่ได้สูงสุด 366 วัน',
   'No items sold in this date range.': 'ไม่มีสินค้าที่ขายในช่วงวันที่นี้',
@@ -384,6 +388,7 @@ export function translate(value: string) {
       .replace(/^Add to basket · (.+)$/, 'เพิ่มลงตะกร้า · $1')
       .replace(/^Remove (.+)$/, 'ลบ $1')
       .replace(/^(\d+) in basket$/, 'ในตะกร้า $1')
+      .replace(/^Compared with (.+)$/, 'เทียบกับ $1')
   return match[1] + translated + match[3]
 }
 

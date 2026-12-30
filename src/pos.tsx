@@ -6,7 +6,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } fr
 import type shopUsage from '../shop-usage.json'
 import { RefreshCw } from 'lucide-react'
 import { createPortal } from 'react-dom'
-import { Ellipsis, LayoutDashboard, CircleCheck, CircleAlert, ArrowUp, ArrowDown, ArrowUpDown, Delete, Utensils, CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ConciergeBell, Download, Eye, EyeOff, TicketPercent, LogOut, Package, Boxes, Plus, Settings, ShoppingCart, SquarePen, Trash2, Minus, X } from 'lucide-react'
+import { Ellipsis, LayoutDashboard, CircleCheck, CircleAlert, ArrowUp, ArrowDown, ArrowUpDown, Delete, Utensils, CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ConciergeBell, Download, Eye, EyeOff, TicketPercent, LogOut, Package, Boxes, Plus, Settings, ShoppingCart, SquarePen, Trash2, Minus, Wallet, BarChart3, ReceiptText, X } from 'lucide-react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import * as Popover from '@radix-ui/react-popover'
 import cocoaImg from '@/assets/cocoa.png'
@@ -20,7 +20,7 @@ import { AnimatedSize } from '@/components/ui/animated-size'
 import { DiningTableIcon } from '@/table-icon'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardFooter, CardGroup, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -35,7 +35,7 @@ import { MenuImport } from '@/menu-import'
 import { StockAddonEditor } from '@/addon-editor'
 import { DashboardPage } from '@/dashboard'
 import type { CostSale, Expense } from '@/finance'
-import { CategorySelector } from '@/category-selector'
+import { CategorySelector, PillSelector } from '@/category-selector'
 import { applyLanguage, type Language } from '@/language'
 import { money } from '@/money'
 
@@ -1233,13 +1233,15 @@ export function App() {
               </>}
               {tab === 'reports' && <>
                 <div className="mb-inset flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                  <h1 className="min-h-[calc(var(--radius-card)*2)] content-center text-[21pt] font-bold leading-tight tracking-tight">
-                    {reportView === null ? 'Reports' : <>
-                      <button type="button" className="text-muted-foreground transition-colors duration-300 ease-in-out hover:text-primary-ink" onClick={() => setReportView(null)}>Reports</button>
-                      <span className="mx-2">/</span>{reportView === 'sales' ? 'Sales report' : 'Menu report'}
-                    </>}
-                  </h1>
-                  {reportView !== null && reportDatePicker}
+                  {reportView === null ? <PageHeading title="Reports" subtitle={`${reportFrom} – ${reportTo}`} /> : <div className="min-w-0">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+                      <button type="button" className="transition-colors hover:text-primary-ink" onClick={() => setReportView(null)}>Reports</button>
+                      <ChevronRight className="size-3.5" />
+                      <span className="font-medium text-foreground">{reportView === 'sales' ? 'Sales report' : 'Menu report'}</span>
+                    </div>
+                    <div className="mt-2"><PillSelector variant="segmented" label="Report views" value={reportView} onChange={setReportView} options={[{ value: 'sales', label: 'Sales report', icon: <BarChart3 /> }, { value: 'menu', label: 'Menu report', icon: <Utensils /> }]} /></div>
+                  </div>}
+                  {reportDatePicker}
                 </div>
                 {reportView !== null && <div className="mb-inset flex flex-wrap items-center justify-between gap-2">
                   <p role="status" className="text-sm text-muted-foreground">
@@ -1253,27 +1255,28 @@ export function App() {
                   {reportRefreshFailed && <p role="alert" className="w-full text-sm text-destructive">Couldn’t refresh the report. Try again.</p>}
                 </div>}
                 {reportView === null ? <>
-                  <div className="grid gap-inset sm:grid-cols-2">{([{ view: 'sales', title: 'Sales report' }, { view: 'menu', title: 'Menu report' }] as const).map(({ view, title }) => <button key={view} type="button" onClick={() => setReportView(view)} className="flex items-center gap-2 rounded-card bg-background p-inset text-left shadow-sm transition-shadow hover:shadow-md">{view === 'menu' ? <ConciergeBell className="size-6 shrink-0 text-primary-ink" /> : <ChartNoAxesColumn className="size-6 shrink-0 text-primary-ink" />}<span className="flex h-9 min-w-0 flex-1 items-center gap-2 text-base font-semibold">{title}<ChevronRight className="size-4 shrink-0" /></span></button>)}</div>
+                  <div className="grid gap-inset sm:grid-cols-2">{([{ view: 'sales', title: 'Sales report' }, { view: 'menu', title: 'Menu report' }] as const).map(({ view, title }) => <button key={view} type="button" onClick={() => setReportView(view)} className="flex items-center gap-2 rounded-[14pt] border-[0.75pt] border-border bg-white p-inset text-left shadow-[var(--shadow-card)] transition-shadow hover:shadow-md focus-visible:ring-[2.25pt] focus-visible:ring-ring/50">{view === 'menu' ? <ConciergeBell className="size-6 shrink-0 text-primary-ink" /> : <ChartNoAxesColumn className="size-6 shrink-0 text-primary-ink" />}<span className="flex h-9 min-w-0 flex-1 items-center gap-2 text-base font-semibold">{title}<ChevronRight className="size-4 shrink-0" /></span></button>)}</div>
                 </> : <>
-                {!validReportRange ? <Alert variant="destructive" className="mb-inset"><AlertDescription>Choose a date range of up to 366 days.</AlertDescription></Alert> : reportView === 'menu' ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm"><CardContent className="px-0">{menuRows.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Menu item</TableHead><TableHead className="text-right">Quantity sold</TableHead><TableHead className="text-right last:pr-inset">Gross sales</TableHead></TableRow></TableHeader><TableBody>{menuRows.map((item, index) => <TableRow key={item.id}><TableCell className="font-medium first:pl-inset" translate="no">{index + 1}. {item.name}</TableCell><TableCell className="text-right">{item.quantity}</TableCell><TableCell className="text-right last:pr-inset">{money(item.gross)}</TableCell></TableRow>)}</TableBody></Table> : <div className="p-inset text-center text-sm text-muted-foreground">No items sold in this date range.</div>}</CardContent></Card> : <>
-                <Card className="mb-inset gap-inset border-0 bg-background p-inset shadow-sm">
+                {!validReportRange ? <Alert variant="destructive" className="mb-inset"><AlertDescription>Choose a date range of up to 366 days.</AlertDescription></Alert> : reportView === 'menu' ? <CardGroup><div className="mb-2 flex items-center gap-2 px-1"><Utensils className="size-4 text-primary-ink" /><span className="text-sm font-medium">Menu report</span><span className="rounded-full border-[0.75pt] border-border bg-white px-2 py-0.5 text-xs font-semibold tabular-nums">{menuRows.length}</span></div><Card className="gap-0 overflow-hidden py-0"><CardContent className="px-0">{menuRows.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Menu item</TableHead><TableHead className="text-right">Quantity sold</TableHead><TableHead className="text-right last:pr-inset">Gross sales</TableHead></TableRow></TableHeader><TableBody>{menuRows.map((item, index) => <TableRow key={item.id}><TableCell className="font-medium first:pl-inset" translate="no">{index + 1}. {item.name}</TableCell><TableCell className="text-right tabular-nums">{item.quantity}</TableCell><TableCell className="text-right tabular-nums last:pr-inset">{money(item.gross)}</TableCell></TableRow>)}</TableBody></Table> : <div className="p-inset text-center text-sm text-muted-foreground">No items sold in this date range.</div>}</CardContent></Card></CardGroup> : <>
+                <Card className="mb-inset gap-inset rounded-[16pt] p-inset">
                   <CardContent className="space-y-inset px-0">
-                    <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-muted-foreground">Total sales</p><strong className="mt-2 block text-4xl font-bold tracking-tight sm:text-5xl">{money(saleSum)}</strong><p className="mt-2 text-sm text-muted-foreground">{changePercent === null ? 'No sales in the previous period' : <><span className={changePercent >= 0 ? 'font-semibold text-emerald-600' : 'font-semibold text-destructive'}>{changePercent >= 0 ? '▲' : '▼'} {Math.abs(changePercent).toFixed(1)}%</span> compared with {priorFrom} – {priorTo}</>}</p></div><Button variant="secondary" size="icon" className="rounded-full" aria-label="Download sales report CSV" onClick={exportReport} disabled={!filteredSales.length}><Download /></Button></div>
-                    <div className="grid gap-inset border-t-[0.75pt] border-border pt-inset xl:grid-cols-2">
+                    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="flex items-center gap-2"><span className="grid size-7 place-items-center rounded-[8pt] bg-primary-soft text-primary-ink"><Wallet className="size-4" /></span><p className="text-sm font-medium text-muted-foreground">Total sales</p></div><strong className="mt-2 block text-[24pt] font-bold tracking-tight tabular-nums text-foreground sm:text-[28pt]">{money(saleSum)}</strong></div><div className="flex items-center gap-2">{changePercent !== null && <Badge variant={changePercent >= 0 ? 'success' : 'danger'} className="tabular-nums">{changePercent >= 0 ? '↑' : '↓'} {Math.abs(changePercent).toFixed(1)}%</Badge>}<Button variant="outline" size="icon" className="size-11 rounded-full md:size-9" aria-label="Download sales report CSV" onClick={exportReport} disabled={!filteredSales.length}><Download /></Button></div></div>
+                    <p className="mt-3 border-t-[0.75pt] border-border/70 pt-2.5 text-xs text-muted-foreground">{changePercent === null ? 'No sales in the previous period' : <>Compared with {priorFrom} – {priorTo}</>}</p>
+                    <div className="grid gap-inset xl:grid-cols-2">
                       <SalesChart data={chartSales} title={reportDays === 1 ? 'Hourly sales' : 'Daily sales'} />
-                      <div className="grid grid-cols-2 gap-3">{[[String(filteredSales.length), 'Total bills'], [money(filteredSales.length ? Math.round(saleSum / filteredSales.length) : 0), 'Avg. basket size'], [money(discountSum), 'Discounts given'], [String(itemCount), 'Items sold'], ...(restaurantEnabled ? [[String(dineInGuests), 'Dine-in guests'], [dineInGuests ? money(Math.round(dineInTotal / dineInGuests)) : '—', 'Dine-in avg. per guest']] : [])].map(([value, label]) => <div key={label} className="rounded-lg border-[0.75pt] border-border p-3"><p className="text-xs font-medium text-muted-foreground">{label}</p><p className="mt-2 text-lg font-semibold tracking-tight sm:text-xl">{value}</p></div>)}</div>
+                      <CardGroup className="rounded-[14pt]"><div className="mb-2 flex items-center gap-2 px-1"><BarChart3 className="size-4 text-primary-ink" /><span className="text-sm font-medium">Key metrics</span><span className="rounded-full border-[0.75pt] border-border bg-white px-2 py-0.5 text-xs font-semibold tabular-nums">{restaurantEnabled ? 6 : 4}</span></div><div className="grid grid-cols-2 gap-2">{[[String(filteredSales.length), 'Total bills'], [money(filteredSales.length ? Math.round(saleSum / filteredSales.length) : 0), 'Avg. basket size'], [money(discountSum), 'Discounts given'], [String(itemCount), 'Items sold'], ...(restaurantEnabled ? [[String(dineInGuests), 'Dine-in guests'], [dineInGuests ? money(Math.round(dineInTotal / dineInGuests)) : '—', 'Dine-in avg. per guest']] : [])].map(([value, label]) => <div key={label} className="rounded-[10pt] border-[0.75pt] border-border bg-white p-3 shadow-[var(--shadow-control)]"><p className="text-xs font-medium text-muted-foreground">{label}</p><p className="mt-1.5 text-lg font-semibold tracking-tight tabular-nums sm:text-xl">{value}</p></div>)}</div></CardGroup>
                     </div>
                   </CardContent>
                 </Card>
                 <div className="mb-inset flex h-[calc(var(--radius-card)*2)] w-full items-center gap-3"><Input aria-label="Search sales" placeholder="Search items or sale number..." value={reportSearch} onChange={event => setReportSearch(event.target.value)} className="h-full min-w-0 flex-1 rounded-full border-0 bg-background px-4 shadow-sm" /><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button aria-label={`Filter payment: ${paymentFilter === 'all' ? 'All payments' : paymentLabel(paymentFilter)}`} className="h-full rounded-full px-4 shadow-sm">Filter<ChevronDown /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={6} className="z-50 min-w-36 rounded-md bg-background p-1 shadow-md duration-200 ease-linear data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2">{['all', ...paymentTypes].map(type => <DropdownMenu.Item key={type} onSelect={() => setPaymentFilter(type)} className="cursor-pointer rounded-md px-3 py-2 text-sm text-primary-ink outline-none focus:bg-accent" aria-label={`Show ${type === 'all' ? 'all payments' : paymentLabel(type)}`}><span translate={type.startsWith('manual:') ? 'no' : undefined}>{type === 'all' ? 'All payments' : paymentLabel(type)}</span>{paymentFilter === type ? ' ✓' : ''}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
-                {matchingSales.length ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm"><CardContent className="px-0"><Table><TableHeader><TableRow><TableHead className="first:pl-inset">Date</TableHead><TableHead>Items</TableHead><TableHead>Total</TableHead><TableHead className="text-right last:pr-inset" aria-sort={paymentSort === null ? 'none' : paymentSort === 'asc' ? 'ascending' : 'descending'}><button type="button" className="inline-flex items-center gap-2" onClick={() => setPaymentSort(current => current === 'asc' ? 'desc' : 'asc')}>Payment<ArrowUpDown className="size-3.5" /></button></TableHead></TableRow></TableHeader><TableBody>{sortedSales.map(sale => <Fragment key={sale.id}>
+                {matchingSales.length ? <CardGroup><div className="mb-2 flex items-center gap-2 px-1"><ReceiptText className="size-4 text-primary-ink" /><span className="text-sm font-medium">Sales</span><span className="rounded-full border-[0.75pt] border-border bg-white px-2 py-0.5 text-xs font-semibold tabular-nums">{matchingSales.length}</span></div><Card className="gap-0 overflow-hidden py-0"><CardContent className="px-0"><Table><TableHeader><TableRow><TableHead className="first:pl-inset">Date</TableHead><TableHead>Items</TableHead><TableHead>Total</TableHead><TableHead className="text-right last:pr-inset" aria-sort={paymentSort === null ? 'none' : paymentSort === 'asc' ? 'ascending' : 'descending'}><button type="button" className="inline-flex items-center gap-2" onClick={() => setPaymentSort(current => current === 'asc' ? 'desc' : 'asc')}>Payment<ArrowUpDown className="size-3.5" /></button></TableHead></TableRow></TableHeader><TableBody>{sortedSales.map(sale => <Fragment key={sale.id}>
                   <TableRow hideSeparator={sale.items.length > 1 && renderedSaleId === sale.id}>
-                    <TableCell className="first:pl-inset">{new Date(sale.date).toLocaleString(language === 'th' ? 'th-TH' : 'en-GB')}{sale.editedAt && <Badge className="ml-2" variant={sale.voidedAt ? 'destructive' : 'outline'}>{sale.voidedAt ? 'Voided' : 'Edited'}</Badge>}</TableCell>
+                    <TableCell className="first:pl-inset">{new Date(sale.date).toLocaleString(language === 'th' ? 'th-TH' : 'en-GB')}{sale.editedAt && <Badge className="ml-2" variant={sale.voidedAt ? 'danger' : 'warning'}>{sale.voidedAt ? 'Voided' : 'Edited'}</Badge>}</TableCell>
                     <TableCell translate="no">
                       {sale.items.length > 1 ? <button type="button" className="inline-flex items-center gap-2 text-left hover:text-primary-ink" aria-label={`${expandedSaleId === sale.id ? 'Hide' : 'Show'} items for sale ${sale.id}`} aria-expanded={expandedSaleId === sale.id} onClick={() => toggleSaleDetails(sale.id)}>{sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join(', ')}<ChevronDown className={`size-4 shrink-0 transition-transform duration-250 ease-in-out ${expandedSaleId === sale.id ? 'rotate-180' : ''}`} /></button> : sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join(', ')}
                     </TableCell>
-                    <TableCell><span className={sale.voidedAt ? 'text-muted-foreground line-through' : undefined}>{money(sale.total)}</span></TableCell>
-                    <TableCell className="text-right last:pr-inset"><div className="inline-flex items-center gap-2"><Badge variant="secondary"><span translate={sale.payment.startsWith('manual:') ? 'no' : undefined}>{paymentLabel(sale.payment)}</span></Badge>{ownerAccess && !sale.voidedAt && <Button type="button" size="icon-sm" variant="ghost" aria-label={`Edit sale #${sale.id}`} onClick={() => setSaleEdit({ sale, payment: sale.payment, voidSale: false })}><SquarePen /></Button>}</div></TableCell>
+                    <TableCell className="tabular-nums"><span className={sale.voidedAt ? 'text-muted-foreground line-through' : undefined}>{money(sale.total)}</span></TableCell>
+                    <TableCell className="text-right last:pr-inset"><div className="inline-flex items-center gap-2"><Badge variant="neutral"><span translate={sale.payment.startsWith('manual:') ? 'no' : undefined}>{paymentLabel(sale.payment)}</span></Badge>{ownerAccess && !sale.voidedAt && <Button type="button" size="icon" variant="ghost" className="size-11" aria-label={`Edit sale #${sale.id}`} onClick={() => setSaleEdit({ sale, payment: sale.payment, voidSale: false })}><SquarePen /></Button>}</div></TableCell>
                   </TableRow>
                   {sale.items.length > 1 && renderedSaleId === sale.id && <>
                     {sale.items.map((item, index) => {
@@ -1282,7 +1285,7 @@ export function App() {
                     })}
                     {!!sale.discount && <TableRow aria-hidden={expandedSaleId !== sale.id} className="bg-muted/30 hover:bg-muted/30"><TableCell className="h-0 p-0" /><TableCell className="h-0 p-0"><AnimatedSize open={expandedSaleId === sale.id}><div className="px-4 pt-1 pb-3">Discount</div></AnimatedSize></TableCell><TableCell className="h-0 p-0"><AnimatedSize open={expandedSaleId === sale.id}><div className="px-4 pt-1 pb-3">−{money(sale.discount)}</div></AnimatedSize></TableCell><TableCell className="h-0 p-0" /></TableRow>}
                   </>}
-                </Fragment>)}</TableBody></Table></CardContent></Card> : <Card className="min-h-56 items-center justify-center border-0 bg-background shadow-sm"><CardContent className="text-center"><span className="mx-auto mb-4 grid size-12 place-items-center rounded-lg bg-primary/10 text-primary-ink"><ChartNoAxesColumn className="size-5" /></span><h2 className="font-semibold">{sales.length ? 'No matching sales' : 'No sales yet'}</h2></CardContent></Card>}
+                </Fragment>)}</TableBody></Table></CardContent></Card></CardGroup> : <Card className="min-h-56 items-center justify-center"><CardContent className="text-center"><span className="mx-auto mb-4 grid size-12 place-items-center rounded-lg bg-primary-soft text-primary-ink"><ChartNoAxesColumn className="size-5" /></span><h2 className="font-semibold">{sales.length ? 'No matching sales' : 'No sales yet'}</h2></CardContent></Card>}
                 </>}
                 </>}
               </>}
@@ -1583,7 +1586,9 @@ function SalesChart({ data, title }: { data: { day: string; total: number; bills
   return <div className="min-w-0">
     <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground"><span>{title}</span><span>Sales (฿)</span></div>
     <svg viewBox="0 0 700 230" role="img" aria-label={`${title} from ${data[0]?.day} to ${data.at(-1)?.day}`} className="h-auto w-full max-w-[600pt]">
-      {[0, 0.5, 1].map(tick => <g key={tick}><line x1="48" x2="652" y1={190 - tick * 145} y2={190 - tick * 145} stroke="#e8e8ec" strokeWidth="1" /><text x="665" y={194 - tick * 145} fill="#6e6e73" fontSize="12">{compact(maximum * tick)}</text></g>)}
+      <defs><linearGradient id="sales-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#0047AB" stopOpacity="0.1" /><stop offset="100%" stopColor="#0047AB" stopOpacity="0" /></linearGradient></defs>
+      {[0, 0.25, 0.5, 0.75, 1].map(tick => <g key={tick}><line x1="48" x2="652" y1={190 - tick * 145} y2={190 - tick * 145} stroke="#eaecf0" strokeDasharray="3 3" strokeWidth="1" /><text x="665" y={194 - tick * 145} fill="#6e6e73" fontSize="12">{compact(maximum * tick)}</text></g>)}
+      {points.length > 1 && <polygon points={`48,190 ${points.map(point => `${point.x},${point.y}`).join(' ')} 652,190`} fill="url(#sales-fill)" />}
       {points.length > 1 && <polyline points={points.map(point => `${point.x},${point.y}`).join(' ')} fill="none" stroke="var(--primary)" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />}
       {points.map((point, index) => <g key={point.day}>
         {(points.length <= 31 || index === 0 || index === points.length - 1 || hovered === index) && <circle cx={point.x} cy={point.y} r="4" fill="var(--primary)" />}
@@ -1592,11 +1597,11 @@ function SalesChart({ data, title }: { data: { day: string; total: number; bills
       <text x="48" y="220" fill="#6e6e73" fontSize="12">{data[0]?.day}</text>
       {data.length > 1 && <text x="652" y="220" textAnchor="end" fill="#6e6e73" fontSize="12">{data.at(-1)?.day}</text>}
       {selected && <g pointerEvents="none">
-        <rect x={tooltipX} y={tooltipY} width="210" height="90" rx="8" fill="white" stroke="#d1d1d6" />
+        <rect x={tooltipX} y={tooltipY} width="210" height="90" rx="10" fill="#ffffff" stroke="#e4e7ec" />
         <text x={tooltipX + 12} y={tooltipY + 19} fill="#6e6e73" fontSize="12">{selected.day}</text>
-        <text x={tooltipX + 12} y={tooltipY + 38} fill="#1d1d1f" fontSize="12">Sales: {money(selected.total)}</text>
-        <text x={tooltipX + 12} y={tooltipY + 57} fill="#1d1d1f" fontSize="12">Bills (QTY): {selected.bills}</text>
-        <text x={tooltipX + 12} y={tooltipY + 76} fill="#1d1d1f" fontSize="12">Avg. basket size: {money(selected.bills ? Math.round(selected.total / selected.bills) : 0)}</text>
+        <text x={tooltipX + 12} y={tooltipY + 38} fill="#1c1c1e" fontSize="12" className="tabular-nums">Sales: {money(selected.total)}</text>
+        <text x={tooltipX + 12} y={tooltipY + 57} fill="#1c1c1e" fontSize="12" className="tabular-nums">Bills (QTY): {selected.bills}</text>
+        <text x={tooltipX + 12} y={tooltipY + 76} fill="#1c1c1e" fontSize="12" className="tabular-nums">Avg. basket size: {money(selected.bills ? Math.round(selected.total / selected.bills) : 0)}</text>
       </g>}
     </svg>
   </div>
