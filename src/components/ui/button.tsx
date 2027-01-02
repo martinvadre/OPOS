@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils"
 import * as Slot from "@radix-ui/react-slot"
 
 const buttonVariants = cva(
-  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:ring-[2.25pt] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  "inline-flex shrink-0 items-center justify-center gap-2 rounded-md text-sm font-medium whitespace-nowrap transition-all outline-none focus-visible:ring-[2.25pt] focus-visible:ring-ring/50 active:scale-[0.98] motion-reduce:active:scale-100 disabled:pointer-events-none disabled:opacity-50 aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
   {
     variants: {
       variant: {
@@ -12,11 +12,11 @@ const buttonVariants = cva(
         destructive:
           "bg-destructive text-white shadow-xs hover:bg-destructive/90 focus-visible:ring-destructive/20 dark:bg-destructive/60 dark:focus-visible:ring-destructive/40",
         outline:
-          "border-[0.75pt] bg-background text-primary-ink shadow-xs hover:bg-accent hover:text-primary-ink dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
+          "border-[0.75pt] border-border bg-white text-foreground shadow-[var(--shadow-control)] hover:bg-surface-subtle hover:text-primary-ink dark:border-input dark:bg-input/30 dark:hover:bg-input/50",
         secondary:
-          "bg-secondary text-primary-ink shadow-xs hover:bg-secondary/80",
+          "bg-secondary text-foreground shadow-none hover:bg-[#e4e9f2]",
         ghost:
-          "text-primary-ink hover:bg-accent hover:text-primary-ink dark:hover:bg-accent/50",
+          "text-foreground hover:bg-accent hover:text-primary-ink dark:hover:bg-accent/50",
         link: "text-primary-ink underline-offset-4 hover:underline",
       },
       size: {

@@ -86,6 +86,7 @@ export const thai: Record<string, string> = {
   'Enter a valid stock quantity': 'กรอกยอดสต็อกที่ถูกต้อง',
   'Settings': 'ตั้งค่า', 'Language': 'ภาษา', 'English': 'อังกฤษ', 'Thai': 'ไทย',
   'POS': 'ขายสินค้า', 'Tables': 'โต๊ะ', 'Reports': 'รายงาน', 'Menu': 'เมนู', 'Dashboard': 'ภาพรวม',
+  'Operations': 'งานขาย', 'Management': 'จัดการร้าน',
   'Admin sign-in': 'เข้าสู่ระบบผู้ดูแล', 'Sign in with your register owner credentials.': 'เข้าสู่ระบบด้วยบัญชีเจ้าของร้าน', 'Open Admin': 'เปิดหน้าจัดการร้าน', 'Admin sign-in required': 'กรุณาเข้าสู่ระบบผู้ดูแล',
   'Welcome back': 'ยินดีต้อนรับกลับ', 'Create an account': 'สร้างบัญชี', 'Set up POS': 'ตั้งค่าเครื่องขาย',
   'Link this device': 'เชื่อมต่ออุปกรณ์นี้', 'Point of sale for your shop.': 'ระบบขายหน้าร้านของคุณ',
@@ -135,6 +136,13 @@ export const thai: Record<string, string> = {
   'Promotion has no uses remaining. Choose another promotion.': 'สิทธิ์โปรโมชันนี้หมดแล้ว กรุณาเลือกโปรโมชันอื่น',
   'Enter a total use limit from 1 to 1,000,000': 'กรอกจำนวนสิทธิ์ตั้งแต่ 1 ถึง 1,000,000',
   'Promotions': 'โปรโมชัน', 'Promotion': 'โปรโมชัน', 'Name': 'ชื่อ', 'Type': 'ประเภท',
+  'Discounts and bundle offers applied at checkout': 'ส่วนลดและชุดโปรโมชันที่ใช้ตอนชำระเงิน',
+  'Saved promotions': 'โปรโมชันที่บันทึกไว้', 'Save promotion': 'บันทึกโปรโมชัน',
+  'Search menu': 'ค้นหาเมนู', 'Search menu…': 'ค้นหาเมนู…',
+  'Ingredients and packaging tracked across recipes': 'วัตถุดิบและบรรจุภัณฑ์ที่ติดตามในสูตร',
+  'Out of stock': 'หมด', 'In stock': 'มีของ',
+  'Store account, payment methods, and language': 'บัญชีร้าน วิธีชำระเงิน และภาษา',
+  'Account': 'บัญชี', 'Payments': 'การรับชำระเงิน', 'Preferences': 'การตั้งค่า',
   'Amount (฿)': 'จำนวนเงิน (฿)', 'Percent (%)': 'เปอร์เซ็นต์ (%)', 'Free add-on': 'ของเพิ่มฟรี',
   'Choose add-on': 'เลือกของเพิ่ม', 'Applies to': 'ใช้กับ', 'All categories': 'ทุกหมวดหมู่',
   'Choose categories': 'เลือกหมวดหมู่', 'Uncategorized': 'ไม่มีหมวดหมู่', 'None': 'ไม่มี',
@@ -180,6 +188,7 @@ export const thai: Record<string, string> = {
   'The product will leave the catalog. Past sales remain available.': 'สินค้าจะถูกลบจากเมนู แต่ประวัติการขายยังอยู่',
   'It will no longer appear at checkout. Past sales remain available.': 'สินค้าจะไม่ปรากฏตอนขาย แต่ประวัติการขายยังอยู่',
   'Clear': 'ล้าง', 'No add-ons': 'ไม่มีของเพิ่ม', 'No items added yet': 'ยังไม่มีสินค้าในตะกร้า',
+  'Basket': 'ตะกร้า', 'Clear basket': 'ล้างตะกร้า', 'Basket cleared': 'ล้างตะกร้าแล้ว', 'Undo': 'เลิกทำ',
   'Select a product to start this sale.': 'เลือกสินค้าเพื่อเริ่มขาย', 'Subtotal': 'ยอดก่อนส่วนลด',
   'Total': 'รวม', 'Update order': 'อัปเดตรายการ', 'Checkout': 'ชำระเงิน',
   'Choose any add-ons for this item.': 'เลือกของเพิ่มสำหรับสินค้านี้',
@@ -201,12 +210,16 @@ export const thai: Record<string, string> = {
   'Discounts given': 'ส่วนลดที่ให้', 'Items sold': 'จำนวนสินค้าที่ขาย',
   'No sales in the previous period': 'ไม่มีการขายในช่วงก่อนหน้า',
   'Sales report': 'รายงานการขาย', 'Menu report': 'รายงานเมนู', 'Today': 'วันนี้', 'Yesterday': 'เมื่อวาน',
+  'Report views': 'มุมมองรายงาน', 'Key metrics': 'ตัวชี้วัดหลัก', 'Sales': 'รายการขาย',
+  'Compared with': 'เทียบกับ',
+  'Profit after discounts, ingredient costs, and shared expenses': 'กำไรหลังหักส่วนลด ต้นทุนวัตถุดิบ และค่าใช้จ่ายส่วนกลาง',
   'No matching sales': 'ไม่พบรายการขายที่ตรงกัน', 'No sales yet': 'ยังไม่มีรายการขาย',
   'Search sales': 'ค้นหารายการขาย', 'Search items or sale number...': 'ค้นหาสินค้าหรือเลขที่รายการ...',
   'All payments': 'ทุกวิธีชำระเงิน', 'Download sales report CSV': 'ดาวน์โหลดรายงานการขาย CSV',
   'Previous month': 'เดือนก่อนหน้า', 'Next month': 'เดือนถัดไป',
   'Sun': 'อา.', 'Mon': 'จ.', 'Tue': 'อ.', 'Wed': 'พ.', 'Thu': 'พฤ.', 'Fri': 'ศ.', 'Sat': 'ส.',
   'Items': 'รายการ', 'Menu item': 'สินค้า', 'Quantity sold': 'จำนวนที่ขาย',
+  'Edited': 'แก้ไขแล้ว', 'Voided': 'ยกเลิกแล้ว',
   'Date': 'วันที่', 'Filter': 'กรอง', 'Select': 'เลือก',
   'Choose a date range of up to 366 days.': 'เลือกช่วงวันที่ได้สูงสุด 366 วัน',
   'No items sold in this date range.': 'ไม่มีสินค้าที่ขายในช่วงวันที่นี้',
@@ -378,6 +391,16 @@ export function translate(value: string) {
       .replace(/^Add (\d+) items?$/, 'เพิ่ม $1 รายการ')
       .replace(/^Payment method (\d+)$/, 'วิธีชำระเงินที่ $1')
       .replace(/^Remove payment method (\d+)$/, 'ลบวิธีชำระเงินที่ $1')
+      .replace(/^Total: (.+)$/, 'รวม: $1')
+      .replace(/^Sale #(\d+) recorded: (.+)$/, 'บันทึกการขาย #$1 แล้ว: $2')
+      .replace(/^Add to basket · (.+)$/, 'เพิ่มลงตะกร้า · $1')
+      .replace(/^Remove one (.+)$/, 'ลด $1 ลง 1')
+      .replace(/^Add one (.+)$/, 'เพิ่ม $1 อีก 1')
+      .replace(/^Remove (.+)$/, 'ลบ $1')
+      .replace(/^(\d+) in basket$/, 'ในตะกร้า $1')
+      .replace(/^(\d+) products$/, '$1 รายการ')
+      .replace(/^(\d+) remaining$/, 'เหลือ $1')
+      .replace(/^Compared with (.+)$/, 'เทียบกับ $1')
   return match[1] + translated + match[3]
 }
 

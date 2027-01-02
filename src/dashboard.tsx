@@ -1,20 +1,20 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { ChevronRight, Download, Plus, SquarePen, Trash2 } from 'lucide-react'
+import { ChevronRight, Download, Package, Plus, Receipt, ReceiptText, SquarePen, Trash2, TrendingUp, Utensils, Wallet } from 'lucide-react'
 import { summarizeFinance, financeCsv, financeDay, type CostProduct, type CostSale, type Expense, type ExpenseInput, type ProfitOrder } from '@/finance'
 import { formatDate, type Language } from '@/language'
 import type { StockItem } from '@/stock'
 import { PillSelector } from '@/category-selector'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
+import { Badge } from '@/components/ui/badge'
+import { Card, CardContent, CardGroup } from '@/components/ui/card'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
-
-const money = (value: number | null) => value === null ? '—' : new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' }).format(value / 100)
+import { moneyOrDash as money } from '@/money'
 const margin = (profit: number | null, revenue: number) => profit === null || !revenue ? '—' : (profit / revenue * 100).toFixed(1) + '%'
-const cardClass = 'gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm'
+const cardClass = 'gap-0 overflow-hidden py-0'
 
 function CostStatus({ cost, estimated }: { cost: number | null; estimated: boolean }) {
   if (cost !== null && !estimated) return null
@@ -105,22 +105,42 @@ export function DashboardPage({ sales, products, stock, expenses, from, to, lang
       <TableBody>{orders.map(order => <TableRow key={order.sale.id}>
         <TableCell className="first:pl-inset"><button className="inline-flex items-center gap-1 font-medium text-primary-ink hover:underline" onClick={() => { setMenuId(null); setOrderId(order.sale.id) }}>#{order.sale.id}<ChevronRight className="size-4" /></button></TableCell>
         <TableCell className="whitespace-nowrap">{formatDate(order.sale.date, language)}</TableCell>
-        <TableCell className="text-right">{money(order.revenue)}</TableCell>
-        <TableCell className="text-right">{money(order.cost)}<CostStatus cost={order.cost} estimated={order.estimated} /></TableCell>
-        <TableCell className={`text-right ${order.profit !== null && order.profit < 0 ? 'text-destructive' : ''}`}>{money(order.profit)}</TableCell>
-        <TableCell className="text-right last:pr-inset">{margin(order.profit, order.revenue)}</TableCell>
+        <TableCell className="text-right tabular-nums">{money(order.revenue)}</TableCell>
+        <TableCell className="text-right tabular-nums">{money(order.cost)}<CostStatus cost={order.cost} estimated={order.estimated} /></TableCell>
+        <TableCell className={`text-right tabular-nums ${order.profit !== null && order.profit < 0 ? 'text-destructive' : ''}`}>{money(order.profit)}</TableCell>
+        <TableCell className="text-right tabular-nums last:pr-inset">{margin(order.profit, order.revenue)}</TableCell>
       </TableRow>)}</TableBody>
     </Table>
   }
 
   return <>
     <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] flex-wrap items-center justify-between gap-3">
-      <h1 className="text-[21pt] font-bold leading-tight tracking-tight">Dashboard</h1>
+      <div className="min-w-0">
+        <h1 className="text-[18pt] font-semibold leading-tight tracking-tight text-foreground sm:text-[21pt]">Dashboard</h1>
+        <p className="mt-0.5 text-sm text-muted-foreground">Profit after discounts, ingredient costs, and shared expenses</p>
+      </div>
       {datePicker}
     </div>
     {!validRange && <p role="alert" className="mb-inset text-sm text-destructive">Choose a date range of up to 366 days.</p>}
     <div className="mb-inset grid gap-inset sm:grid-cols-2 xl:grid-cols-4">
-      {[{ title: 'Net sales', value: summary.revenue }, { title: 'Ingredient cost', value: summary.cost }, { title: 'Operating expenses', value: expenseTotal }, { title: 'Profit after expenses', value: profit }].map(card => <Card key={card.title} className="gap-0 border-0 bg-background p-inset shadow-sm"><CardContent className="space-y-2 px-0"><h2 className="text-sm text-muted-foreground">{card.title}</h2><strong className={`block text-2xl tracking-tight ${card.value !== null && card.value < 0 ? 'text-destructive' : ''}`}>{money(card.value)}</strong></CardContent></Card>)}
+      {[
+        { title: 'Net sales', value: summary.revenue, icon: TrendingUp, badge: 'bg-primary-soft text-primary-ink' },
+        { title: 'Ingredient cost', value: summary.cost, icon: Package, badge: 'bg-[#eef1f6] text-[#475467]' },
+        { title: 'Operating expenses', value: expenseTotal, icon: Receipt, badge: 'bg-[#fffaeb] text-[#b54708]' },
+        { title: 'Profit after expenses', value: profit, icon: Wallet, badge: profit !== null && profit < 0 ? 'bg-[var(--status-danger-bg)] text-[var(--status-danger-fg)]' : 'bg-[#ecfdf3] text-[#067647]' },
+      ].map(card => {
+        const Icon = card.icon
+        const marginValue = card.title === 'Profit after expenses' && summary.revenue ? margin(profit, summary.revenue) : null
+        return <Card key={card.title} className="gap-0 rounded-[14pt] p-inset">
+          <CardContent className="px-0">
+            <div className="flex items-center gap-2"><span className={`grid size-7 place-items-center rounded-[8pt] ${card.badge}`}><Icon className="size-4" /></span><h2 className="text-sm font-medium text-muted-foreground">{card.title}</h2></div>
+            <strong className={`mt-3 block text-[22pt] font-bold tracking-tight tabular-nums sm:text-[24pt] ${card.value !== null && card.value < 0 ? 'text-destructive' : ''}`}>{money(card.value)}</strong>
+            <div className="mt-3 flex items-center justify-between border-t-[0.75pt] border-border/70 pt-2.5 text-xs text-muted-foreground">
+              <span>{card.title === 'Ingredient cost' && summary.estimated ? <Badge variant="neutral">Estimated</Badge> : card.title === 'Ingredient cost' && summary.missing > 0 ? <Badge variant="warning">Missing costs</Badge> : card.title === 'Profit after expenses' && marginValue ? <Badge variant={profit !== null && profit >= 0 ? 'success' : 'danger'}>{marginValue}</Badge> : '\u00a0'}</span>
+            </div>
+          </CardContent>
+        </Card>
+      })}
     </div>
     <div className="mb-inset space-y-1 text-sm text-muted-foreground">
       <p>Order and menu profit is after discounts and ingredient costs. Shared expenses are deducted from the dashboard total.</p>
@@ -129,22 +149,23 @@ export function DashboardPage({ sales, products, stock, expenses, from, to, lang
     </div>
     <div className="mb-inset flex flex-wrap items-center justify-between gap-3">
       <PillSelector
-        options={[{ value: 'orders', label: 'Orders' }, { value: 'menu', label: 'Menu profitability' }, { value: 'expenses', label: 'Expenses' }] as const}
+        variant="segmented"
+        options={[{ value: 'orders', label: 'Orders', icon: <ReceiptText /> }, { value: 'menu', label: 'Menu', icon: <Utensils /> }, { value: 'expenses', label: 'Expenses', icon: <Wallet /> }] as const}
         value={view}
         onChange={setView}
         label="Dashboard views"
       />
-      <div className="flex flex-wrap gap-2"><Button variant="outline" className="rounded-full border-0 shadow-sm" onClick={exportCsv} disabled={!validRange}><Download />Export CSV</Button><Button className="rounded-full" onClick={() => startExpense(null)}><Plus />Add expense</Button></div>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => startExpense(null)}><Plus />Add expense</Button><Button variant="outline" onClick={exportCsv} disabled={!validRange}><Download />Export CSV</Button></div>
     </div>
-    {view === 'orders' && <Card className={cardClass}><CardContent className="px-0">{summary.orders.length ? orderTable(summary.orders) : <p className="p-inset text-sm text-muted-foreground">No sales in this date range.</p>}</CardContent></Card>}
-    {view === 'menu' && <Card className={cardClass}><CardContent className="px-0">{summary.menu.length ? <Table>
+    {view === 'orders' && <CardGroup><div className="mb-2 flex items-center gap-2 px-1"><ReceiptText className="size-4 text-primary-ink" /><span className="text-sm font-medium">Orders</span><span className="rounded-full border-[0.75pt] border-border bg-white px-2 py-0.5 text-xs font-semibold tabular-nums">{summary.orders.length}</span></div><Card className={cardClass}><CardContent className="px-0">{summary.orders.length ? orderTable(summary.orders) : <p className="p-inset text-sm text-muted-foreground">No sales in this date range.</p>}</CardContent></Card></CardGroup>}
+    {view === 'menu' && <CardGroup><div className="mb-2 flex items-center gap-2 px-1"><Utensils className="size-4 text-primary-ink" /><span className="text-sm font-medium">Menu</span><span className="rounded-full border-[0.75pt] border-border bg-white px-2 py-0.5 text-xs font-semibold tabular-nums">{summary.menu.length}</span></div><Card className={cardClass}><CardContent className="px-0">{summary.menu.length ? <Table>
       <TableHeader><TableRow><TableHead className="first:pl-inset">Menu item</TableHead><TableHead className="text-right">Quantity sold</TableHead><TableHead className="text-right">Net sales</TableHead><TableHead className="text-right">Ingredient cost</TableHead><TableHead className="text-right">Gross profit</TableHead><TableHead className="text-right last:pr-inset">Margin</TableHead></TableRow></TableHeader>
-      <TableBody>{summary.menu.map(item => <TableRow key={item.id}><TableCell className="first:pl-inset"><button className="inline-flex items-center gap-1 font-medium text-primary-ink hover:underline" onClick={() => setMenuId(item.id)}><span translate="no">{item.name}</span><ChevronRight className="size-4" /></button></TableCell><TableCell className="text-right">{item.quantity}</TableCell><TableCell className="text-right">{money(item.revenue)}</TableCell><TableCell className="text-right">{money(item.cost)}<CostStatus cost={item.cost} estimated={item.estimated} /></TableCell><TableCell className={`text-right ${item.profit !== null && item.profit < 0 ? 'text-destructive' : ''}`}>{money(item.profit)}</TableCell><TableCell className="text-right last:pr-inset">{margin(item.profit, item.revenue)}</TableCell></TableRow>)}</TableBody>
-    </Table> : <p className="p-inset text-sm text-muted-foreground">No items sold in this date range.</p>}</CardContent></Card>}
-    {view === 'expenses' && <Card className={cardClass}><CardContent className="px-0">{periodExpenses.length ? <Table>
+      <TableBody>{summary.menu.map(item => <TableRow key={item.id}><TableCell className="first:pl-inset"><button className="inline-flex items-center gap-1 font-medium text-primary-ink hover:underline" onClick={() => setMenuId(item.id)}><span translate="no">{item.name}</span><ChevronRight className="size-4" /></button></TableCell><TableCell className="text-right tabular-nums">{item.quantity}</TableCell><TableCell className="text-right tabular-nums">{money(item.revenue)}</TableCell><TableCell className="text-right tabular-nums">{money(item.cost)}<CostStatus cost={item.cost} estimated={item.estimated} /></TableCell><TableCell className={`text-right tabular-nums ${item.profit !== null && item.profit < 0 ? 'text-destructive' : ''}`}>{money(item.profit)}</TableCell><TableCell className="text-right tabular-nums last:pr-inset">{margin(item.profit, item.revenue)}</TableCell></TableRow>)}</TableBody>
+    </Table> : <p className="p-inset text-sm text-muted-foreground">No items sold in this date range.</p>}</CardContent></Card></CardGroup>}
+    {view === 'expenses' && <CardGroup><div className="mb-2 flex items-center gap-2 px-1"><Wallet className="size-4 text-primary-ink" /><span className="text-sm font-medium">Expenses</span><span className="rounded-full border-[0.75pt] border-border bg-white px-2 py-0.5 text-xs font-semibold tabular-nums">{periodExpenses.length}</span></div><Card className={cardClass}><CardContent className="px-0">{periodExpenses.length ? <Table>
       <TableHeader><TableRow><TableHead className="first:pl-inset">Date</TableHead><TableHead>Category</TableHead><TableHead>Description</TableHead><TableHead className="text-right">Amount</TableHead><TableHead className="text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader>
-      <TableBody>{periodExpenses.map(expense => <TableRow key={expense.id}><TableCell className="whitespace-nowrap first:pl-inset">{expense.date}</TableCell><TableCell translate="no">{expense.category}</TableCell><TableCell translate="no">{expense.description || '—'}</TableCell><TableCell className="text-right">{money(expense.amount)}</TableCell><TableCell className="text-right last:pr-inset"><div className="flex justify-end gap-1"><Button variant="ghost" size="icon-sm" aria-label="Edit expense" onClick={() => startExpense(expense)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="text-destructive" aria-label="Remove expense" onClick={() => { setError(''); setDeleting(expense) }}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody>
-    </Table> : <p className="p-inset text-sm text-muted-foreground">No expenses in this date range.</p>}</CardContent></Card>}
+      <TableBody>{periodExpenses.map(expense => <TableRow key={expense.id}><TableCell className="whitespace-nowrap first:pl-inset">{expense.date}</TableCell><TableCell translate="no">{expense.category}</TableCell><TableCell translate="no">{expense.description || '—'}</TableCell><TableCell className="text-right tabular-nums">{money(expense.amount)}</TableCell><TableCell className="text-right last:pr-inset"><div className="flex justify-end gap-1"><Button variant="ghost" size="icon" className="size-11" aria-label="Edit expense" onClick={() => startExpense(expense)}><span className="grid size-8 place-items-center rounded-full hover:bg-surface-subtle"><SquarePen /></span></Button><Button variant="ghost" size="icon" className="size-11 text-destructive" aria-label="Remove expense" onClick={() => { setError(''); setDeleting(expense) }}><span className="grid size-8 place-items-center rounded-full hover:bg-surface-subtle"><Trash2 /></span></Button></div></TableCell></TableRow>)}</TableBody>
+    </Table> : <p className="p-inset text-sm text-muted-foreground">No expenses in this date range.</p>}</CardContent></Card></CardGroup>}
     <Dialog open={!!order} onOpenChange={open => { if (!open) setOrderId(null) }}>
       <DialogContent aria-describedby={undefined} className="max-h-[calc(100dvh-24pt)] overflow-y-auto sm:max-w-3xl">
         <DialogHeader><DialogTitle><span>Order</span> #{order?.sale.id}</DialogTitle></DialogHeader>

@@ -9,6 +9,8 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
 import { Label } from '@/components/ui/label'
+import { Badge } from '@/components/ui/badge'
+import { money } from '@/money'
 
 export type TableGrid = { columns: number; rows: number }
 export type TableItem = { id: number; quantity: number; addons: number[] }
@@ -31,7 +33,6 @@ type Props = {
   lineTotal: (item: TableItem) => number
   onError: (error: unknown) => void
 }
-const money = (amount: number) => new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' }).format(amount / 100)
 
 function TableShape({ name, seats, size, chairLayout, rotation, occupied }: Pick<DiningTable, 'name' | 'seats' | 'size' | 'chairLayout' | 'rotation'> & { occupied: boolean }) {
   const vertical = rotation === 90
@@ -221,7 +222,7 @@ export function TablesPage({ registerMode = false, tables, grid, request, refres
             onClick={() => setup ? editTable(table) : selectTable(table)}
             className={`flex min-h-40 min-w-0 flex-col items-center justify-center gap-1 rounded-xl p-1 text-center disabled:opacity-60 ${selected ? 'bg-primary/10 shadow-md' : setup ? 'shadow-sm hover:bg-muted' : 'hover:bg-muted'}`}>
             <TableShape name={table.name} seats={table.seats} size={table.size} chairLayout={table.chairLayout} rotation={table.rotation} occupied={occupied} />
-            <span className="text-xs text-muted-foreground">{status}</span>
+            <Badge variant={occupied ? 'brand' : 'neutral'}>{status}</Badge>
           </button>
         })}
       </div>
@@ -229,17 +230,17 @@ export function TablesPage({ registerMode = false, tables, grid, request, refres
   }
 
   return <>
-    <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center justify-between gap-3"><h1 className="text-[21pt] font-bold leading-tight tracking-tight">Tables</h1><div className="flex items-center gap-2"><Button variant="outline" size="icon" className="size-[calc(var(--radius-card)*2)] rounded-full border-0 shadow-sm [&_svg]:size-5" aria-label="Refresh tables" disabled={busy} onClick={async () => { setBusy(true); try { await refresh() } catch (cause) { onError(cause) } finally { setBusy(false) } }}><RefreshCw /></Button>{!registerMode && <Button className="h-[calc(var(--radius-card)*2)] rounded-full has-[>svg]:px-inset" onClick={() => { setDialogError(''); setShowForm(false); setEditingGrid(false); setDialog(true) }}><SquarePen />Table setup</Button>}</div></div>
-    <div className="mb-inset flex items-center gap-4 text-sm"><span className="inline-flex items-center gap-2"><span className="size-2 rounded-full bg-slate-400" />Available {tables.length - occupied}</span><span className="inline-flex items-center gap-2"><span className="size-2 rounded-full bg-primary" />Occupied {occupied}</span></div>
+    <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center justify-between gap-3"><h1 className="text-[18pt] font-semibold leading-tight tracking-tight text-foreground sm:text-[21pt]">Tables</h1><div className="flex items-center gap-2"><Button variant="outline" size="icon" className="size-11 rounded-full [&_svg]:size-5" aria-label="Refresh tables" disabled={busy} onClick={async () => { setBusy(true); try { await refresh() } catch (cause) { onError(cause) } finally { setBusy(false) } }}><RefreshCw /></Button>{!registerMode && <Button className="h-11 rounded-[9pt] has-[>svg]:px-inset" onClick={() => { setDialogError(''); setShowForm(false); setEditingGrid(false); setDialog(true) }}><SquarePen />Table setup</Button>}</div></div>
+    <div className="mb-inset flex items-center gap-4 text-sm"><span className="inline-flex items-center gap-2"><span className="size-2 rounded-full bg-slate-400" />Available <span className="tabular-nums">{tables.length - occupied}</span></span><span className="inline-flex items-center gap-2"><span className="size-2 rounded-full bg-primary" />Occupied <span className="tabular-nums">{occupied}</span></span></div>
     <div className="grid grid-cols-1 items-start gap-inset xl:grid-cols-[minmax(0,1fr)_255pt]">
-      <Card className="gap-0 border-0 bg-background p-inset shadow-sm"><CardContent className="px-0">{tables.length ? renderFloor(false) : <div className="flex min-h-48 flex-col items-center justify-center gap-3"><DiningTableIcon className="size-8 text-primary-ink" /><h2 className="font-semibold">No tables yet</h2></div>}</CardContent></Card>
-      <Card className="gap-inset border-0 bg-background p-inset shadow-sm">{selected ? <>
+      <Card className="gap-0 rounded-[14pt] p-inset"><CardContent className="px-0">{tables.length ? renderFloor(false) : <div className="flex min-h-48 flex-col items-center justify-center gap-3"><DiningTableIcon className="size-8 text-primary-ink" /><h2 className="font-semibold">No tables yet</h2></div>}</CardContent></Card>
+      <Card className="gap-inset rounded-[14pt] p-inset">{selected ? <>
         <CardHeader className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 px-0">
           <CardTitle translate="no">{[selected, ...tables.filter(table => selected.combinedTableIds?.includes(table.id))].map(table => table.name).join(' + ')}</CardTitle>
           {selected.openedAt && <div className="ml-auto inline-flex items-center gap-2 whitespace-nowrap text-sm text-muted-foreground">
             <time dateTime={selected.openedAt}>{new Date(selected.openedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}</time>
             <span aria-hidden="true">·</span>
-            <span>{`${selected.guests} ${selected.guests === 1 ? 'guest' : 'guests'}`}</span>
+            <span className="tabular-nums">{`${selected.guests} ${selected.guests === 1 ? 'guest' : 'guests'}`}</span>
             <Popover.Root open={editingGuests} onOpenChange={open => {
               if (open) setGuests(String(selected.guests))
               setEditingGuests(open)
@@ -266,7 +267,7 @@ export function TablesPage({ registerMode = false, tables, grid, request, refres
         </CardHeader>
         <CardContent className="space-y-inset px-0">
           {selected.openedAt ? <>
-            <div className="space-y-3 border-y-[0.75pt] border-border py-inset">{selected.order.length ? selected.order.map((item, index) => <div key={index} className="flex justify-between gap-3 text-sm"><span>{item.quantity} × {itemName(item.id)}</span><span className="shrink-0">{money(lineTotal(item))}</span></div>) : <p className="text-sm text-muted-foreground">No items yet</p>}</div><div className="flex items-center justify-between"><span className="text-sm text-muted-foreground">Total</span><strong className="text-xl">{money(selectedTotal)}</strong></div>
+            <div className="space-y-3 border-y-[0.75pt] border-border py-inset">{selected.order.length ? selected.order.map((item, index) => <div key={index} className="flex justify-between gap-3 text-sm"><span className="tabular-nums">{item.quantity} × {itemName(item.id)}</span><span className="shrink-0 tabular-nums">{money(lineTotal(item))}</span></div>) : <p className="text-sm text-muted-foreground">No items yet</p>}</div><div className="flex items-center justify-between"><span className="text-sm text-muted-foreground">Total</span><strong className="text-xl tabular-nums">{money(selectedTotal)}</strong></div>
             <Button className="w-full" disabled={busy} onClick={() => openOrder(selected)}>{selected.order.length ? 'View order' : 'Add items'}</Button>
           </> : <><div className="space-y-2"><Label htmlFor="table-guests">Guests</Label><Input id="table-guests" type="number" min="1" max={selectedCapacity} value={guests} onChange={event => setGuests(event.target.value)} /></div><Button className="w-full" disabled={busy || !validGuests} onClick={() => visit('open')}>Open table</Button></>}
           <div className={selected.openedAt ? 'grid grid-cols-2 gap-2' : 'grid'}>

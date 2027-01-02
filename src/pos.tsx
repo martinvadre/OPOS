@@ -6,7 +6,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } fr
 import type shopUsage from '../shop-usage.json'
 import { RefreshCw } from 'lucide-react'
 import { createPortal } from 'react-dom'
-import { Ellipsis, LayoutDashboard, CircleCheck, CircleAlert, ArrowUp, ArrowDown, ArrowUpDown, Delete, Utensils, CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronLeft, ChevronRight, ConciergeBell, Download, Eye, EyeOff, TicketPercent, LogOut, Package, Boxes, Plus, Settings, ShoppingCart, SquarePen, Trash2, Minus, X } from 'lucide-react'
+import { Ellipsis, LayoutDashboard, CircleCheck, CircleAlert, ArrowUp, ArrowDown, ArrowUpDown, Delete, Utensils, CalendarDays, ChartNoAxesColumn, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ConciergeBell, Download, Eye, EyeOff, TicketPercent, LogOut, Package, Boxes, Plus, Search, Settings, ShoppingCart, SquarePen, Trash2, Minus, Wallet, BarChart3, ReceiptText, X } from 'lucide-react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import * as Popover from '@radix-ui/react-popover'
 import cocoaImg from '@/assets/cocoa.png'
@@ -20,7 +20,7 @@ import { AnimatedSize } from '@/components/ui/animated-size'
 import { DiningTableIcon } from '@/table-icon'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardFooter, CardGroup, CardHeader, CardTitle } from '@/components/ui/card'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Select } from '@/components/ui/select'
@@ -35,8 +35,9 @@ import { MenuImport } from '@/menu-import'
 import { StockAddonEditor } from '@/addon-editor'
 import { DashboardPage } from '@/dashboard'
 import type { CostSale, Expense } from '@/finance'
-import { CategorySelector } from '@/category-selector'
+import { CategorySelector, PillSelector } from '@/category-selector'
 import { applyLanguage, type Language } from '@/language'
+import { money } from '@/money'
 
 type Addon = { name: string; price: number; recipe?: RecipeLine[] }
 type Priority = 'high' | 'medium' | 'low'
@@ -91,8 +92,6 @@ const productDraft = (value: ProductForm) => JSON.stringify({
   addons: value.addons.map(({ name, price, recipe }) => ({ name, price, recipe })),
 })
 const cartKey = (item: CartItem) => `${item.id}:${item.addons.join(',')}`
-const baht = new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' })
-const money = (satang: number) => baht.format(satang / 100)
 const paymentLabel = (payment: string) => payment === 'cash' ? 'Cash' : payment === 'promptpay' ? 'PromptPay' : payment.startsWith('manual:') ? payment.slice(7) : payment
 const menuCollator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 const priorityRank: Record<Priority, number> = { high: 0, medium: 1, low: 2 }
@@ -260,6 +259,7 @@ export function App() {
     recordUsage(`screen:${tab}`)
   }, [accountId, authenticated, recordUsage, tab])
   const [search, setSearch] = useState('')
+  const [menuSearch, setMenuSearch] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null)
   const [menuSort, setMenuSort] = useState<{ key: 'name' | 'category' | 'priority'; direction: 'asc' | 'desc' }>({ key: 'priority', direction: 'asc' })
   const [reportSearch, setReportSearch] = useState('')
@@ -280,7 +280,8 @@ export function App() {
   const [datePickerOpen, setDatePickerOpen] = useState(false)
   const [dateAnchor, setDateAnchor] = useState<string | null>(null)
   const [calendarMonth, setCalendarMonth] = useState(() => `${dateKey(new Date()).slice(0, 7)}-01`)
-  const [notice, setNotice] = useState<{ text: string; error: boolean } | null>(null)
+  const [notice, setNotice] = useState<{ text: string; error: boolean; action?: 'undo-clear' } | null>(null)
+  const clearedBasket = useRef<{ cart: CartItem[]; selectedPromotionId: number | null } | null>(null)
   const [productDialog, setProductDialog] = useState(false)
   const [productError, setProductError] = useState('')
   const [selectingProduct, setSelectingProduct] = useState<Product | null>(null)
@@ -333,7 +334,7 @@ export function App() {
 
   useEffect(() => {
     if (!notice) return
-    const timer = window.setTimeout(() => setNotice(null), notice.error ? 7000 : 4000)
+    const timer = window.setTimeout(() => setNotice(null), notice.action === 'undo-clear' ? 6000 : notice.error ? 7000 : 4000)
     return () => window.clearTimeout(timer)
   }, [notice])
 
@@ -773,7 +774,7 @@ export function App() {
   const visibleCategories = Array.from(new Set(products.filter(product => !product.hidden).map(product => product.category || ''))).sort((a, b) => a.localeCompare(b))
   useEffect(() => { if (selectedCategory !== null && !visibleCategories.includes(selectedCategory)) setSelectedCategory(null) }, [products, selectedCategory])
   const matching = products.filter(p => !p.hidden && (selectedCategory === null || (p.category || '') === selectedCategory) && p.name.toLowerCase().includes(search.trim().toLowerCase())).sort((a, b) => priorityRank[a.priority] - priorityRank[b.priority] || menuCollator.compare(a.name, b.name))
-  const sortedMenu = [...products].sort((a, b) => {
+  const sortedMenu = [...products].filter(product => product.name.toLowerCase().includes(menuSearch.trim().toLowerCase()) || (product.category || '').toLowerCase().includes(menuSearch.trim().toLowerCase())).sort((a, b) => {
     const comparison = menuSort.key === 'priority' ? priorityRank[a.priority] - priorityRank[b.priority] : menuCollator.compare(a[menuSort.key] || '', b[menuSort.key] || '')
     return comparison ? comparison * (menuSort.direction === 'asc' ? 1 : -1) : menuCollator.compare(a.name, b.name)
   })
@@ -1015,10 +1016,14 @@ export function App() {
   )
 
   const notification = notice && createPortal(
-    <div role={notice.error ? 'alert' : 'status'} className="fixed top-[max(16px,env(safe-area-inset-top))] right-4 left-4 z-[100] flex items-start gap-3 rounded-2xl bg-background p-4 shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 sm:left-auto sm:w-[360px]">
+    notice.action === 'undo-clear' ? <div role="status" className="fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-foreground px-3 py-1 text-white shadow-xl md:bottom-6">
+      <p className="min-w-0 px-2 text-sm font-medium">{notice.text}</p>
+      <Button variant="ghost" className="h-11 shrink-0 px-3 font-semibold text-white hover:bg-white/10 hover:text-white" onClick={() => { if (clearedBasket.current) { setCart(clearedBasket.current.cart); setSelectedPromotionId(clearedBasket.current.selectedPromotionId) } setNotice(null) }}>Undo</Button>
+      <Button variant="ghost" size="icon" className="size-11 shrink-0 rounded-full text-white hover:bg-white/10 hover:text-white" aria-label="Dismiss message" onClick={() => setNotice(null)}><X className="size-4" /></Button>
+    </div> : <div role={notice.error ? 'alert' : 'status'} className="fixed top-[max(16px,env(safe-area-inset-top))] right-4 left-4 z-[100] flex items-start gap-3 rounded-2xl bg-background p-4 shadow-xl animate-in fade-in slide-in-from-top-2 duration-200 sm:left-auto sm:w-[360px]">
       {notice.error ? <CircleAlert className="mt-0.5 size-5 shrink-0 text-destructive" /> : <CircleCheck className="mt-0.5 size-5 shrink-0 text-emerald-600" />}
       <p className="min-w-0 flex-1 self-center text-sm leading-5 break-words text-foreground">{notice.text}</p>
-      <Button variant="ghost" size="icon-sm" className="size-7 shrink-0 rounded-full text-muted-foreground hover:text-foreground" aria-label="Dismiss message" onClick={() => setNotice(null)}><X className="size-4" /></Button>
+      <Button variant="ghost" size="icon" className="size-11 shrink-0 rounded-full text-muted-foreground hover:text-foreground" aria-label="Dismiss message" onClick={() => setNotice(null)}><X className="size-4" /></Button>
     </div>, document.body,
   )
 
@@ -1096,27 +1101,38 @@ export function App() {
 
   return (
     <SidebarProvider defaultOpen={false} className="min-h-dvh" style={{ '--sidebar-width': '156pt', '--sidebar-width-icon': '48pt' } as React.CSSProperties}>
-      <header className="pointer-events-auto fixed inset-x-0 top-0 z-40 flex h-16 items-center border-b border-border bg-sidebar pl-2 pr-inset text-sidebar-foreground md:hidden">
-        <SidebarTrigger className="size-10 shrink-0 rounded-lg text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&_svg]:!size-6" />
-        <span className="ml-2 text-xl font-extrabold tracking-[-.04em] text-sidebar-foreground">OPOS</span>
+      <header className="pointer-events-auto fixed inset-x-0 top-0 z-40 flex h-14 items-center border-b-[0.75pt] border-border bg-white/95 pl-2 pr-inset text-foreground backdrop-blur-sm md:hidden">
+        <SidebarTrigger className="size-11 shrink-0 rounded-lg text-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground [&_svg]:!size-6" />
+        <span className="ml-2 text-xl font-extrabold tracking-[-.04em] text-foreground">OPOS</span>
+        <span aria-hidden="true" className="ml-2 size-2 rounded-full bg-emerald-500" />
       </header>
       <Sidebar className="!top-16 !bottom-0 !h-auto border-sidebar-border bg-sidebar text-sidebar-foreground md:!top-0">
         <SidebarContent className="pt-4 md:pt-3">
-          <div className="hidden h-10 shrink-0 items-center gap-2 overflow-hidden pl-3 md:flex">
+          <div className="hidden h-10 shrink-0 items-center gap-2 overflow-hidden pl-3 pr-2 md:flex">
             <span role="img" aria-label="OPOS" className="size-10 flex-none bg-primary mask-[url(/assets/opos-sidebar.png)] mask-contain mask-center mask-no-repeat" />
-            <span aria-hidden="true" className="min-w-0 max-w-[96pt] overflow-hidden text-xl font-extrabold tracking-[-.04em] whitespace-nowrap text-sidebar-foreground transition-[max-width,opacity] duration-200 ease-in-out group-data-[collapsible=icon]:max-w-0 group-data-[collapsible=icon]:opacity-0">OPOS</span>
+            <span aria-hidden="true" className="min-w-0 max-w-[96pt] overflow-hidden text-xl font-extrabold tracking-[-.04em] whitespace-nowrap text-foreground transition-[max-width,opacity] duration-200 ease-in-out group-data-[collapsible=icon]:max-w-0 group-data-[collapsible=icon]:opacity-0">OPOS</span>
+            <SidebarTrigger className="ml-auto hidden size-8 rounded-[8pt] border-[0.75pt] border-border bg-white text-muted-foreground shadow-[var(--shadow-control)] hover:text-foreground md:inline-flex group-data-[collapsible=icon]:hidden">
+              <ChevronsLeft className="size-4" />
+            </SidebarTrigger>
           </div>
           <SidebarMenu className="gap-2 px-3">
-            {navigationItems.map(({ key, label, icon: Icon }) => (
-              <SidebarMenuItem key={key}>
-                <SidebarMenuButton closeOnSelect className="h-10 px-3 !transition-none group-data-[collapsible=icon]:!h-10 group-data-[collapsible=icon]:!w-full group-data-[collapsible=icon]:!p-3" isActive={tab === key} onClick={() => selectTab(key)} aria-label={label}>
-                  <Icon /><span className="transition-opacity duration-200 ease-linear group-data-[collapsible=icon]:opacity-0">{label}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
+            {(['Operations', 'Management'] as const).map(section => {
+              const items = navigationItems.filter(item => section === 'Operations' ? item.key === 'pos' || item.key === 'tables' : item.key !== 'pos' && item.key !== 'tables')
+              if (!items.length) return null
+              return <div key={section} className="contents">
+                <p className="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground group-data-[collapsible=icon]:hidden">{section}</p>
+                {items.map(({ key, label, icon: Icon }) => (
+                  <SidebarMenuItem key={key}>
+                    <SidebarMenuButton closeOnSelect className="h-10 px-3 !transition-none group-data-[collapsible=icon]:!h-10 group-data-[collapsible=icon]:!w-full group-data-[collapsible=icon]:!p-3" isActive={tab === key} onClick={() => selectTab(key)} aria-label={label}>
+                      <Icon /><span className="transition-opacity duration-200 ease-linear group-data-[collapsible=icon]:opacity-0">{label}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                ))}
+              </div>
+            })}
           </SidebarMenu>
         </SidebarContent>
-        <SidebarFooter className="px-3 py-4 md:py-3">
+        <SidebarFooter className="border-t-[0.75pt] border-sidebar-border/80 px-3 py-4 pt-3 md:py-3">
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton closeOnSelect className="h-10 px-3 !transition-none group-data-[collapsible=icon]:!h-10 group-data-[collapsible=icon]:!w-full group-data-[collapsible=icon]:!p-3" isActive={tab === 'settings'} onClick={() => selectTab('settings')} aria-label="Settings">
@@ -1126,7 +1142,7 @@ export function App() {
           </SidebarMenu>
           <div className="flex items-center gap-2">
               {!registerMode && <ShopSwitcher profiles={profiles} active={profiles.find(profile => profile.id === ownerProfileId)} refresh={refreshProfiles} select={profile => selectProfile(profile.id, true)} signIn={addShopProfile} />}
-            <SidebarTrigger className="hidden size-10 shrink-0 p-0 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:inline-flex">
+            <SidebarTrigger className="hidden size-9 shrink-0 p-0 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:inline-flex group-data-[collapsible=icon]:inline-flex md:group-data-[state=expanded]:hidden">
               <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <rect x="3" y="3" width="18" height="18" rx="2" />
                 <path d="M9 7v10" />
@@ -1135,7 +1151,7 @@ export function App() {
           </div>
         </SidebarFooter>
       </Sidebar>
-      <SidebarInset className={`min-h-dvh min-w-0 bg-app-background pt-16 ${tab === 'pos' ? 'pb-[calc(152px+env(safe-area-inset-bottom))]' : 'pb-[calc(64px+env(safe-area-inset-bottom))]'} md:py-0`}>
+      <SidebarInset className={`min-h-dvh min-w-0 bg-canvas pt-14 ${tab === 'pos' ? 'pb-[calc(152px+env(safe-area-inset-bottom))]' : 'pb-[calc(64px+env(safe-area-inset-bottom))]'} md:py-0 md:pt-0`}>
         {billing?.enabled && !registerMode && <BillingBanner billing={billing} request={api} />}
         <div className="mx-auto w-full max-w-[1080pt] p-inset">
           {notification}
@@ -1157,8 +1173,8 @@ export function App() {
                 }}
               />}
               {tab === 'dashboard' && <>
-                <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center"><PageHeading title="Promotions" /></div>
-                <Card className="mb-inset gap-inset border-0 bg-background p-inset shadow-sm">
+                <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] items-center"><PageHeading title="Promotions" subtitle="Discounts and bundle offers applied at checkout" /></div>
+                <Card className="mb-inset gap-inset rounded-[14pt] p-inset">
                   <CardContent className="px-0">
                     <form onSubmit={savePromotion} className="grid gap-4 lg:grid-cols-3 lg:items-start">
                       <div className="space-y-2"><Label htmlFor="promotion-name">Name</Label><Input id="promotion-name" placeholder="Weekend special" value={promotionName} onChange={event => setPromotionName(event.target.value)} required maxLength={80} /></div>
@@ -1173,22 +1189,24 @@ export function App() {
                       </div>
                       <div className="flex min-w-0 items-end gap-3 lg:col-span-3">
                         <div className="min-w-0 flex-1 space-y-2"><Label htmlFor="promotion-categories">Applies to</Label><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button id="promotion-categories" type="button" variant="outline" className="w-full justify-between border-input"><span className="truncate">{promotionCategories === null ? 'All categories' : promotionCategories.length ? promotionCategories.map(category => category || 'Uncategorized').join(', ') : 'Choose categories'}</span><ChevronDown className="shrink-0" /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="start" sideOffset={5} className="z-50 max-h-[200pt] min-w-48 max-w-[calc(100vw-32px)] overflow-y-auto rounded-md bg-background p-1 shadow-md"><DropdownMenu.CheckboxItem checked={promotionCategories === null} onCheckedChange={() => setPromotionCategories(null)} onSelect={event => event.preventDefault()} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none focus:bg-accent"><span className="w-4 text-primary-ink"><DropdownMenu.ItemIndicator>✓</DropdownMenu.ItemIndicator></span>All categories</DropdownMenu.CheckboxItem><DropdownMenu.Separator className="my-1 h-px bg-border" />{visibleCategories.map(category => <DropdownMenu.CheckboxItem key={category} checked={promotionCategories?.includes(category) ?? false} onCheckedChange={checked => setPromotionCategories(current => checked ? [...(current || []), category] : (current || []).filter(value => value !== category))} onSelect={event => event.preventDefault()} className="flex cursor-pointer items-center gap-2 rounded-md px-3 py-2 text-sm outline-none focus:bg-accent"><span className="w-4 text-primary-ink"><DropdownMenu.ItemIndicator>✓</DropdownMenu.ItemIndicator></span>{category || 'Uncategorized'}</DropdownMenu.CheckboxItem>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
-                        <div className="flex shrink-0 gap-2">{editingPromotionId !== null && <Button type="button" variant="outline" onClick={resetPromotionForm}>Cancel</Button>}<Button type="submit" disabled={busy}>{editingPromotionId === null ? <><Plus /> Add</> : <><SquarePen /> Save changes</>}</Button></div>
+                        <div className="flex shrink-0 gap-2">{editingPromotionId !== null && <Button type="button" variant="outline" onClick={resetPromotionForm}>Cancel</Button>}<Button type="submit" disabled={busy}>{editingPromotionId === null ? <><Plus /> Add</> : <><SquarePen /> Save promotion</>}</Button></div>
                       </div>
                       {promotions.some(promotion => promotion.id === editingPromotionId && promotion.productIds && promotion.categories == null) && <p className="text-xs text-muted-foreground lg:col-span-3">Saving switches this promotion from selected items to the selected categories.</p>}
                 </form></CardContent></Card>
-                <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm"><CardContent className="px-0">{promotions.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Promotion</TableHead><TableHead>Discount</TableHead><TableHead>Uses</TableHead><TableHead>Applies to</TableHead><TableHead className="text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader><TableBody>{promotions.map(promotion => <TableRow key={promotion.id}><TableCell className="font-medium first:pl-inset"><span translate="no">{promotion.name}</span>{promotion.hidden && <span className="ml-2 text-xs font-normal text-muted-foreground">Hidden</span>}</TableCell><TableCell>{effectsOf(promotion).map(effectLabel).join(' + ')}</TableCell><TableCell><div className="whitespace-nowrap"><span>{promotion.usedCount || 0}</span><span className="text-muted-foreground"> / {promotion.usageLimit ?? 'Unlimited'}</span></div>{promotion.usageLimit != null && <span className="text-xs text-muted-foreground">{Math.max(0, promotion.usageLimit - (promotion.usedCount || 0))} <span>remaining</span></span>}</TableCell><TableCell>{promotion.categories ? promotion.categories.map(category => category || 'Uncategorized').join(', ') : promotion.productIds ? 'Selected items (previous scope)' : 'All categories'}</TableCell><TableCell className="text-right last:pr-inset"><div className="flex justify-end gap-2"><Button variant="ghost" size="icon-sm" className={`rounded-full ${promotion.hidden ? "text-muted-foreground hover:text-muted-foreground" : "text-primary-ink hover:text-primary-ink"}`} aria-label={`${promotion.hidden ? "Show" : "Hide"} ${promotion.name}`} onClick={() => togglePromotion(promotion)}>{promotion.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon-sm" className="rounded-full" aria-label={`Edit ${promotion.name}`} onClick={() => editPromotion(promotion)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${promotion.name}`} onClick={() => setDeletingPromotionId(promotion.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody></Table> : <p className="p-inset text-sm text-muted-foreground">No promotions yet.</p>}</CardContent></Card>
+                <CardGroup><div className="mb-2 flex items-center gap-2 px-1"><TicketPercent className="size-4 text-primary-ink" /><span className="text-sm font-medium">Saved promotions</span><span className="rounded-full border-[0.75pt] border-border bg-white px-2 py-0.5 text-xs font-semibold tabular-nums">{promotions.length}</span></div><Card className="gap-0 overflow-hidden py-0"><CardContent className="px-0">{promotions.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Promotion</TableHead><TableHead>Discount</TableHead><TableHead>Uses</TableHead><TableHead>Applies to</TableHead><TableHead className="text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader><TableBody>{promotions.map(promotion => <TableRow key={promotion.id}><TableCell className="font-medium first:pl-inset"><span translate="no">{promotion.name}</span><span className="ml-2 inline-flex gap-1">{promotion.hidden ? <Badge variant="neutral">Hidden</Badge> : <Badge variant="success">Active</Badge>}{promotion.usageLimit != null && <Badge variant="brand">{Math.max(0, promotion.usageLimit - (promotion.usedCount || 0))} remaining</Badge>}</span></TableCell><TableCell>{effectsOf(promotion).map(effectLabel).join(' + ')}</TableCell><TableCell className="tabular-nums"><div className="whitespace-nowrap"><span>{promotion.usedCount || 0}</span><span className="text-muted-foreground"> / {promotion.usageLimit ?? 'Unlimited'}</span></div></TableCell><TableCell>{promotion.categories ? promotion.categories.map(category => category || 'Uncategorized').join(', ') : promotion.productIds ? 'Selected items (previous scope)' : 'All categories'}</TableCell><TableCell className="text-right last:pr-inset"><div className="flex justify-end gap-2"><Button variant="ghost" size="icon" className={`size-11 rounded-full ${promotion.hidden ? "text-muted-foreground hover:text-muted-foreground" : "text-primary-ink hover:text-primary-ink"}`} aria-label={`${promotion.hidden ? "Show" : "Hide"} ${promotion.name}`} onClick={() => togglePromotion(promotion)}>{promotion.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon" className="size-11 rounded-full" aria-label={`Edit ${promotion.name}`} onClick={() => editPromotion(promotion)}><SquarePen /></Button><Button variant="ghost" size="icon" className="size-11 rounded-full text-destructive hover:text-destructive" aria-label={`Remove ${promotion.name}`} onClick={() => setDeletingPromotionId(promotion.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody></Table> : <p className="p-inset text-sm text-muted-foreground">No promotions yet.</p>}</CardContent></Card></CardGroup>
               </>}
               {tab === 'pos' && <>
-                <div className="mb-inset grid min-h-[calc(var(--radius-card)*2)] grid-cols-2 items-center gap-inset sm:grid-cols-3 lg:grid-cols-4"><div className="col-span-2 flex min-w-0 items-center gap-inset lg:col-span-3"><PageHeading title="POS" />{menuCategories.length > 0 && <CategorySelector categories={visibleCategories} value={selectedCategory} onChange={setSelectedCategory} />}</div><Input aria-label="Search products" placeholder="Search your catalog..." value={search} onChange={event => setSearch(event.target.value)} className="col-span-2 h-[calc(var(--radius-card)*2)] w-full rounded-full border-0 bg-background px-4 sm:col-span-1" /></div>
+                <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] flex-wrap items-center gap-inset"><PageHeading title="POS" />{menuCategories.length > 0 && <CategorySelector categories={visibleCategories} value={selectedCategory} onChange={setSelectedCategory} />}<div className="relative min-w-[180pt] flex-1 sm:ml-auto sm:max-w-xs"><Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="Search products" placeholder="Search your catalog..." value={search} onChange={event => setSearch(event.target.value)} className="h-11 w-full rounded-full border-[0.75pt] border-border bg-white ps-9 pe-4 shadow-[var(--shadow-control)]" /></div></div>
                 {activeTableId !== null && <Card className="mb-inset gap-0 border-0 bg-background p-inset shadow-sm"><CardContent className="flex flex-wrap items-center justify-between gap-3 px-0"><div className="flex items-center gap-2 font-semibold"><DiningTableIcon className="size-5 text-primary-ink" />{activeTableName || `Table ${activeTableId}`}{activeTable?.openedAt && <span className="text-xs font-normal text-muted-foreground">{activeTable.guests} guests</span>}</div><div className="flex flex-wrap gap-2">{activeTable && activeTable.version !== activeTableVersion && <Button variant="outline" size="sm" disabled={busy} onClick={() => { if (activeTable.openedAt) { setCart(structuredClone(activeTable.order)); setActiveTableVersion(activeTable.version) } else { setCart([]); setActiveTableId(null); setActiveTableVersion(null); setTab('tables') } }}>Reload saved order</Button>}<Button variant="outline" size="sm" disabled={busy} onClick={leaveTableOrder}>Tables</Button></div></CardContent></Card>}
                 {matching.length ? <div className="grid grid-cols-2 content-start gap-inset sm:grid-cols-3 lg:grid-cols-4">
-                  {matching.map(product => { const img = product.image || productImages[product.name.trim().toLowerCase()]; return <Card key={product.id} className="gap-0 border-0 bg-background py-0 shadow-sm transition-shadow duration-300 ease-in-out hover:shadow-md">
-                    <Button variant="ghost" className="h-full w-full flex-col items-start justify-start gap-inset rounded-card p-inset text-left whitespace-normal text-foreground duration-300 ease-in-out hover:bg-[#f8faff] hover:text-foreground" onClick={() => { if (product.addons.length) { setSelectingProduct(product); setSelectedAddons([]) } else addToCart(product) }}>
-                      {img ? <img src={img} alt={product.name} className="mb-auto aspect-square w-full rounded-lg object-cover" /> : <span className="mb-auto grid aspect-square w-full place-items-center rounded-lg bg-primary/10 text-primary-ink"><Package className="size-8" /></span>}
+                  {matching.map(product => { const img = product.image || productImages[product.name.trim().toLowerCase()]; const inCart = cart.filter(item => item.id === product.id).reduce((sum, item) => sum + item.quantity, 0); return <Card key={product.id} className="gap-0 rounded-[14pt] border-[0.75pt] border-border bg-white py-0 shadow-[var(--shadow-card)] transition-all duration-150 hover:border-[#cfd6e2] hover:shadow-md">
+                    <Button variant="ghost" className="relative h-full w-full flex-col items-start justify-start gap-2.5 rounded-[14pt] p-3 text-left whitespace-normal text-foreground hover:bg-surface-subtle/60 hover:text-foreground active:scale-[0.98] motion-reduce:active:scale-100" onClick={() => { if (product.addons.length) { setSelectingProduct(product); setSelectedAddons([]) } else addToCart(product) }}>
+                      {inCart > 0 && <span aria-hidden="true" className="absolute top-2 right-2 grid h-6 min-w-6 place-items-center rounded-full bg-primary px-1.5 text-xs font-semibold tabular-nums text-white shadow-xs">{inCart}</span>}
+                      {inCart > 0 && <span className="sr-only">{inCart} in basket</span>}
+                      {img ? <img src={img} alt={product.name} className="mb-auto aspect-square w-full rounded-[10pt] object-cover" /> : <span className="mb-auto grid aspect-square w-full place-items-center rounded-[10pt] bg-primary-soft text-primary-ink"><Package className="size-8" /></span>}
                       <div className="flex w-full flex-col gap-0.5">
                         <span className="line-clamp-1 text-lg leading-tight font-semibold tracking-tight text-foreground" translate="no">{product.name}</span>
-                        <span className="text-sm leading-tight font-semibold text-primary-ink">{money(product.price)}</span>
+                        <span className="text-sm leading-tight font-semibold tabular-nums text-primary-ink">{money(product.price)}</span>
                       </div>
                     </Button>
                   </Card> })}
@@ -1214,22 +1232,24 @@ export function App() {
                   : [...current, item])
               }} />}
               {tab === 'inventory' && <>
-                <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] flex-wrap items-center justify-between gap-3"><PageHeading title="Menu" /><div className="flex flex-wrap items-center gap-2"><MenuImport names={products.map(product => product.name)} onError={error} onImport={async csv => { const result = await api<{ added: number; skipped: number }>('products/import', 'POST', { csv }); await refresh(); setNotice({ text: `${result.added} menu ${result.added === 1 ? 'item' : 'items'} added${result.skipped ? ` · ${result.skipped} skipped` : ''}`, error: false }) }} /><Button className="h-[calc(var(--radius-card)*2)] rounded-full has-[>svg]:px-inset" onClick={() => openProduct()}><Plus /> Add product</Button></div></div>
-                {products.length ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm">
+                <div className="mb-inset flex min-h-[calc(var(--radius-card)*2)] flex-wrap items-center justify-between gap-3"><PageHeading title="Menu" subtitle={`${products.length} products`} /><div className="flex flex-wrap items-center gap-2"><Input aria-label="Search menu" placeholder="Search menu…" value={menuSearch} onChange={event => setMenuSearch(event.target.value)} className="h-10 w-full rounded-[9pt] sm:w-52" /><MenuImport names={products.map(product => product.name)} onError={error} onImport={async csv => { const result = await api<{ added: number; skipped: number }>('products/import', 'POST', { csv }); await refresh(); setNotice({ text: `${result.added} menu ${result.added === 1 ? 'item' : 'items'} added${result.skipped ? ` · ${result.skipped} skipped` : ''}`, error: false }) }} /><Button className="h-10 rounded-[9pt] has-[>svg]:px-inset" onClick={() => openProduct()}><Plus /> Add product</Button></div></div>
+                {products.length ? <Card className="gap-0 overflow-hidden py-0">
                   <CardContent className="px-0"><Table><TableHeader><TableRow>{([{ key: 'name', label: 'Product', width: 'w-[24%] first:pl-inset' }, { key: 'category', label: 'Category', width: 'w-[14%]' }, { key: 'priority', label: 'Priority', width: 'w-[14%]' }] as const).map(column => <TableHead key={column.key} className={column.width} aria-sort={menuSort.key === column.key ? menuSort.direction === 'asc' ? 'ascending' : 'descending' : 'none'}><button type="button" className="inline-flex items-center gap-2 rounded-sm py-2 transition-colors hover:text-primary-ink focus-visible:outline-2 focus-visible:outline-ring" aria-label={`Sort ${column.label.toLowerCase()} ${column.key === 'priority' ? menuSort.key === column.key && menuSort.direction === 'asc' ? 'Low to High' : 'High to Low' : menuSort.key === column.key && menuSort.direction === 'asc' ? 'Z to A' : 'A to Z'}`} onClick={() => sortMenu(column.key)}>{column.label}{menuSort.key !== column.key ? <ArrowUpDown className="size-3.5" aria-hidden="true" /> : menuSort.direction === 'asc' ? <ArrowUp className="size-3.5 text-primary-ink" aria-hidden="true" /> : <ArrowDown className="size-3.5 text-primary-ink" aria-hidden="true" />}</button></TableHead>)}<TableHead className="w-[12%]">Price</TableHead><TableHead className="w-[20%]">Add-ons</TableHead><TableHead className="w-[16%] text-right last:pr-inset">Actions</TableHead></TableRow></TableHeader>
-                    <TableBody>{sortedMenu.map(product => <TableRow key={product.id} className={product.hidden ? 'text-muted-foreground' : undefined}><TableCell className="font-medium first:pl-inset"><span translate="no">{product.name}</span>{product.hidden && <span className="ml-2 text-xs font-normal text-muted-foreground">Hidden</span>}</TableCell><TableCell>{product.category || '—'}</TableCell><TableCell>{priorityLabel[product.priority]}</TableCell><TableCell>{money(product.price)}</TableCell><TableCell>{product.addons.length ? product.addons.map(addon => `${addon.name} ${money(addon.price)}`).join(', ') : '—'}</TableCell><TableCell className="text-right last:pr-2"><div className="flex items-center justify-end gap-2"><Button variant="ghost" size="icon-sm" className={`rounded-full ${product.hidden ? 'text-muted-foreground hover:text-muted-foreground' : 'text-primary-ink hover:text-primary-ink'}`} aria-label={`${product.hidden ? 'Show' : 'Hide'} ${product.name}`} onClick={() => api(`products/${product.id}`, 'PATCH', { hidden: !product.hidden }).then(refresh).catch(error)}>{product.hidden ? <EyeOff /> : <Eye />}</Button><Button variant="ghost" size="icon-sm" className="translate-x-1 rounded-full" aria-label={`Edit ${product.name}`} onClick={() => openProduct(product)}><SquarePen /></Button><Button variant="ghost" size="icon-sm" className="rounded-full text-destructive hover:text-destructive" aria-label={`Delete ${product.name}`} onClick={() => setDeletingId(product.id)}><Trash2 /></Button></div></TableCell></TableRow>)}</TableBody>
+                    <TableBody>{sortedMenu.map(product => <TableRow key={product.id} className={product.hidden ? 'text-muted-foreground' : undefined}><TableCell className="font-medium first:pl-inset"><span translate="no">{product.name}</span>{product.hidden && <Badge variant="neutral" className="ml-2">Hidden</Badge>}</TableCell><TableCell>{product.category ? <Badge variant="neutral">{product.category}</Badge> : '—'}</TableCell><TableCell>{priorityLabel[product.priority]}</TableCell><TableCell className="tabular-nums">{money(product.price)}</TableCell><TableCell>{product.addons.length ? product.addons.map(addon => `${addon.name} ${money(addon.price)}`).join(', ') : '—'}</TableCell><TableCell className="text-right last:pr-2"><div className="flex items-center justify-end gap-2"><Button variant="ghost" size="icon" className={`size-11 rounded-full ${product.hidden ? 'text-muted-foreground hover:text-muted-foreground' : 'text-primary-ink hover:text-primary-ink'}`} aria-label={`${product.hidden ? 'Show' : 'Hide'} ${product.name}`} onClick={() => api(`products/${product.id}`, 'PATCH', { hidden: !product.hidden }).then(refresh).catch(error)}><span className="grid size-8 place-items-center rounded-full hover:bg-surface-subtle">{product.hidden ? <EyeOff /> : <Eye />}</span></Button><Button variant="ghost" size="icon" className="size-11 rounded-full" aria-label={`Edit ${product.name}`} onClick={() => openProduct(product)}><span className="grid size-8 place-items-center rounded-full hover:bg-surface-subtle"><SquarePen /></span></Button><Button variant="ghost" size="icon" className="size-11 rounded-full text-destructive hover:text-destructive" aria-label={`Delete ${product.name}`} onClick={() => setDeletingId(product.id)}><span className="grid size-8 place-items-center rounded-full hover:bg-surface-subtle"><Trash2 /></span></Button></div></TableCell></TableRow>)}</TableBody>
                   </Table></CardContent>
                 </Card> : <Card className="min-h-64 items-center justify-center border-0 bg-background shadow-sm"><CardContent className="flex flex-col items-center text-center"><span className="mb-4 grid size-12 place-items-center rounded-lg bg-primary/10 text-primary-ink"><Utensils className="size-5" /></span><h2 className="font-semibold">No products in your catalog</h2><p className="mt-1 text-sm text-muted-foreground">Add a product to make it available at the register.</p></CardContent></Card>}
               </>}
               {tab === 'reports' && <>
                 <div className="mb-inset flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                  <h1 className="min-h-[calc(var(--radius-card)*2)] content-center text-[21pt] font-bold leading-tight tracking-tight">
-                    {reportView === null ? 'Reports' : <>
-                      <button type="button" className="text-muted-foreground transition-colors duration-300 ease-in-out hover:text-primary-ink" onClick={() => setReportView(null)}>Reports</button>
-                      <span className="mx-2">/</span>{reportView === 'sales' ? 'Sales report' : 'Menu report'}
-                    </>}
-                  </h1>
-                  {reportView !== null && reportDatePicker}
+                  {reportView === null ? <PageHeading title="Reports" subtitle={`${new Date(`${reportFrom}T12:00:00`).toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })} – ${new Date(`${reportTo}T12:00:00`).toLocaleDateString(language === 'th' ? 'th-TH' : 'en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`} /> : <div className="min-w-0">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm text-muted-foreground">
+                      <button type="button" className="transition-colors hover:text-primary-ink" onClick={() => setReportView(null)}>Reports</button>
+                      <ChevronRight className="size-3.5" />
+                      <span className="font-medium text-foreground">{reportView === 'sales' ? 'Sales report' : 'Menu report'}</span>
+                    </div>
+                    <div className="mt-2"><PillSelector variant="segmented" label="Report views" value={reportView} onChange={setReportView} options={[{ value: 'sales', label: 'Sales report', icon: <BarChart3 /> }, { value: 'menu', label: 'Menu report', icon: <Utensils /> }]} /></div>
+                  </div>}
+                  {reportDatePicker}
                 </div>
                 {reportView !== null && <div className="mb-inset flex flex-wrap items-center justify-between gap-2">
                   <p role="status" className="text-sm text-muted-foreground">
@@ -1243,27 +1263,28 @@ export function App() {
                   {reportRefreshFailed && <p role="alert" className="w-full text-sm text-destructive">Couldn’t refresh the report. Try again.</p>}
                 </div>}
                 {reportView === null ? <>
-                  <div className="grid gap-inset sm:grid-cols-2">{([{ view: 'sales', title: 'Sales report' }, { view: 'menu', title: 'Menu report' }] as const).map(({ view, title }) => <button key={view} type="button" onClick={() => setReportView(view)} className="flex items-center gap-2 rounded-card bg-background p-inset text-left shadow-sm transition-shadow hover:shadow-md">{view === 'menu' ? <ConciergeBell className="size-6 shrink-0 text-primary-ink" /> : <ChartNoAxesColumn className="size-6 shrink-0 text-primary-ink" />}<span className="flex h-9 min-w-0 flex-1 items-center gap-2 text-base font-semibold">{title}<ChevronRight className="size-4 shrink-0" /></span></button>)}</div>
+                  <div className="grid gap-inset sm:grid-cols-2">{([{ view: 'sales', title: 'Sales report' }, { view: 'menu', title: 'Menu report' }] as const).map(({ view, title }) => <button key={view} type="button" onClick={() => setReportView(view)} className="flex items-center gap-2 rounded-[14pt] border-[0.75pt] border-border bg-white p-inset text-left shadow-[var(--shadow-card)] transition-shadow hover:shadow-md focus-visible:ring-[2.25pt] focus-visible:ring-ring/50">{view === 'menu' ? <ConciergeBell className="size-6 shrink-0 text-primary-ink" /> : <ChartNoAxesColumn className="size-6 shrink-0 text-primary-ink" />}<span className="flex h-9 min-w-0 flex-1 items-center gap-2 text-base font-semibold">{title}<ChevronRight className="size-4 shrink-0" /></span></button>)}</div>
                 </> : <>
-                {!validReportRange ? <Alert variant="destructive" className="mb-inset"><AlertDescription>Choose a date range of up to 366 days.</AlertDescription></Alert> : reportView === 'menu' ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm"><CardContent className="px-0">{menuRows.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Menu item</TableHead><TableHead className="text-right">Quantity sold</TableHead><TableHead className="text-right last:pr-inset">Gross sales</TableHead></TableRow></TableHeader><TableBody>{menuRows.map((item, index) => <TableRow key={item.id}><TableCell className="font-medium first:pl-inset" translate="no">{index + 1}. {item.name}</TableCell><TableCell className="text-right">{item.quantity}</TableCell><TableCell className="text-right last:pr-inset">{money(item.gross)}</TableCell></TableRow>)}</TableBody></Table> : <div className="p-inset text-center text-sm text-muted-foreground">No items sold in this date range.</div>}</CardContent></Card> : <>
-                <Card className="mb-inset gap-inset border-0 bg-background p-inset shadow-sm">
+                {!validReportRange ? <Alert variant="destructive" className="mb-inset"><AlertDescription>Choose a date range of up to 366 days.</AlertDescription></Alert> : reportView === 'menu' ? <CardGroup><div className="mb-2 flex items-center gap-2 px-1"><Utensils className="size-4 text-primary-ink" /><span className="text-sm font-medium">Menu report</span><span className="rounded-full border-[0.75pt] border-border bg-white px-2 py-0.5 text-xs font-semibold tabular-nums">{menuRows.length}</span></div><Card className="gap-0 overflow-hidden py-0"><CardContent className="px-0">{menuRows.length ? <Table><TableHeader><TableRow><TableHead className="first:pl-inset">Menu item</TableHead><TableHead className="text-right">Quantity sold</TableHead><TableHead className="text-right last:pr-inset">Gross sales</TableHead></TableRow></TableHeader><TableBody>{menuRows.map((item, index) => <TableRow key={item.id}><TableCell className="font-medium first:pl-inset" translate="no">{index + 1}. {item.name}</TableCell><TableCell className="text-right tabular-nums">{item.quantity}</TableCell><TableCell className="text-right tabular-nums last:pr-inset">{money(item.gross)}</TableCell></TableRow>)}</TableBody></Table> : <div className="p-inset text-center text-sm text-muted-foreground">No items sold in this date range.</div>}</CardContent></Card></CardGroup> : <>
+                <Card className="mb-inset gap-inset rounded-[16pt] p-inset">
                   <CardContent className="space-y-inset px-0">
-                    <div className="flex items-start justify-between gap-3"><div><p className="text-sm font-semibold text-muted-foreground">Total sales</p><strong className="mt-2 block text-4xl font-bold tracking-tight sm:text-5xl">{money(saleSum)}</strong><p className="mt-2 text-sm text-muted-foreground">{changePercent === null ? 'No sales in the previous period' : <><span className={changePercent >= 0 ? 'font-semibold text-emerald-600' : 'font-semibold text-destructive'}>{changePercent >= 0 ? '▲' : '▼'} {Math.abs(changePercent).toFixed(1)}%</span> compared with {priorFrom} – {priorTo}</>}</p></div><Button variant="secondary" size="icon" className="rounded-full" aria-label="Download sales report CSV" onClick={exportReport} disabled={!filteredSales.length}><Download /></Button></div>
-                    <div className="grid gap-inset border-t-[0.75pt] border-border pt-inset xl:grid-cols-2">
+                    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="flex items-center gap-2"><span className="grid size-7 place-items-center rounded-[8pt] bg-primary-soft text-primary-ink"><Wallet className="size-4" /></span><p className="text-sm font-medium text-muted-foreground">Total sales</p></div><strong className="mt-2 block text-[24pt] font-bold tracking-tight tabular-nums text-foreground sm:text-[28pt]">{money(saleSum)}</strong></div><div className="flex items-center gap-2">{changePercent !== null && <Badge variant={changePercent >= 0 ? 'success' : 'danger'} className="tabular-nums">{changePercent >= 0 ? '↑' : '↓'} {Math.abs(changePercent).toFixed(1)}%</Badge>}<Button variant="outline" size="icon" className="size-11 rounded-full md:size-9" aria-label="Download sales report CSV" onClick={exportReport} disabled={!filteredSales.length}><Download /></Button></div></div>
+                    <p className="mt-3 border-t-[0.75pt] border-border/70 pt-2.5 text-xs text-muted-foreground">{changePercent === null ? 'No sales in the previous period' : <>Compared with {priorFrom} – {priorTo}</>}</p>
+                    <div className="grid gap-inset xl:grid-cols-2">
                       <SalesChart data={chartSales} title={reportDays === 1 ? 'Hourly sales' : 'Daily sales'} />
-                      <div className="grid grid-cols-2 gap-3">{[[String(filteredSales.length), 'Total bills'], [money(filteredSales.length ? Math.round(saleSum / filteredSales.length) : 0), 'Avg. basket size'], [money(discountSum), 'Discounts given'], [String(itemCount), 'Items sold'], ...(restaurantEnabled ? [[String(dineInGuests), 'Dine-in guests'], [dineInGuests ? money(Math.round(dineInTotal / dineInGuests)) : '—', 'Dine-in avg. per guest']] : [])].map(([value, label]) => <div key={label} className="rounded-lg border-[0.75pt] border-border p-3"><p className="text-xs font-medium text-muted-foreground">{label}</p><p className="mt-2 text-lg font-semibold tracking-tight sm:text-xl">{value}</p></div>)}</div>
+                      <CardGroup className="rounded-[14pt]"><div className="mb-2 flex items-center gap-2 px-1"><BarChart3 className="size-4 text-primary-ink" /><span className="text-sm font-medium">Key metrics</span><span className="rounded-full border-[0.75pt] border-border bg-white px-2 py-0.5 text-xs font-semibold tabular-nums">{restaurantEnabled ? 6 : 4}</span></div><div className="grid grid-cols-2 gap-2">{[[String(filteredSales.length), 'Total bills'], [money(filteredSales.length ? Math.round(saleSum / filteredSales.length) : 0), 'Avg. basket size'], [money(discountSum), 'Discounts given'], [String(itemCount), 'Items sold'], ...(restaurantEnabled ? [[String(dineInGuests), 'Dine-in guests'], [dineInGuests ? money(Math.round(dineInTotal / dineInGuests)) : '—', 'Dine-in avg. per guest']] : [])].map(([value, label]) => <div key={label} className="rounded-[10pt] border-[0.75pt] border-border bg-white p-3 shadow-[var(--shadow-control)]"><p className="text-xs font-medium text-muted-foreground">{label}</p><p className="mt-1.5 text-lg font-semibold tracking-tight tabular-nums sm:text-xl">{value}</p></div>)}</div></CardGroup>
                     </div>
                   </CardContent>
                 </Card>
                 <div className="mb-inset flex h-[calc(var(--radius-card)*2)] w-full items-center gap-3"><Input aria-label="Search sales" placeholder="Search items or sale number..." value={reportSearch} onChange={event => setReportSearch(event.target.value)} className="h-full min-w-0 flex-1 rounded-full border-0 bg-background px-4 shadow-sm" /><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button aria-label={`Filter payment: ${paymentFilter === 'all' ? 'All payments' : paymentLabel(paymentFilter)}`} className="h-full rounded-full px-4 shadow-sm">Filter<ChevronDown /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={6} className="z-50 min-w-36 rounded-md bg-background p-1 shadow-md duration-200 ease-linear data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-top-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-top-2">{['all', ...paymentTypes].map(type => <DropdownMenu.Item key={type} onSelect={() => setPaymentFilter(type)} className="cursor-pointer rounded-md px-3 py-2 text-sm text-primary-ink outline-none focus:bg-accent" aria-label={`Show ${type === 'all' ? 'all payments' : paymentLabel(type)}`}><span translate={type.startsWith('manual:') ? 'no' : undefined}>{type === 'all' ? 'All payments' : paymentLabel(type)}</span>{paymentFilter === type ? ' ✓' : ''}</DropdownMenu.Item>)}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div>
-                {matchingSales.length ? <Card className="gap-0 overflow-hidden border-0 bg-background py-0 shadow-sm"><CardContent className="px-0"><Table><TableHeader><TableRow><TableHead className="first:pl-inset">Date</TableHead><TableHead>Items</TableHead><TableHead>Total</TableHead><TableHead className="text-right last:pr-inset" aria-sort={paymentSort === null ? 'none' : paymentSort === 'asc' ? 'ascending' : 'descending'}><button type="button" className="inline-flex items-center gap-2" onClick={() => setPaymentSort(current => current === 'asc' ? 'desc' : 'asc')}>Payment<ArrowUpDown className="size-3.5" /></button></TableHead></TableRow></TableHeader><TableBody>{sortedSales.map(sale => <Fragment key={sale.id}>
+                {matchingSales.length ? <CardGroup><div className="mb-2 flex items-center gap-2 px-1"><ReceiptText className="size-4 text-primary-ink" /><span className="text-sm font-medium">Sales</span><span className="rounded-full border-[0.75pt] border-border bg-white px-2 py-0.5 text-xs font-semibold tabular-nums">{matchingSales.length}</span></div><Card className="gap-0 overflow-hidden py-0"><CardContent className="px-0"><Table><TableHeader><TableRow><TableHead className="first:pl-inset">Date</TableHead><TableHead>Items</TableHead><TableHead>Total</TableHead><TableHead className="text-right last:pr-inset" aria-sort={paymentSort === null ? 'none' : paymentSort === 'asc' ? 'ascending' : 'descending'}><button type="button" className="inline-flex items-center gap-2" onClick={() => setPaymentSort(current => current === 'asc' ? 'desc' : 'asc')}>Payment<ArrowUpDown className="size-3.5" /></button></TableHead></TableRow></TableHeader><TableBody>{sortedSales.map(sale => <Fragment key={sale.id}>
                   <TableRow hideSeparator={sale.items.length > 1 && renderedSaleId === sale.id}>
-                    <TableCell className="first:pl-inset">{new Date(sale.date).toLocaleString(language === 'th' ? 'th-TH' : 'en-GB')}{sale.editedAt && <Badge className="ml-2" variant={sale.voidedAt ? 'destructive' : 'outline'}>{sale.voidedAt ? 'Voided' : 'Edited'}</Badge>}</TableCell>
+                    <TableCell className="first:pl-inset">{new Date(sale.date).toLocaleString(language === 'th' ? 'th-TH' : 'en-GB')}{sale.editedAt && <Badge className="ml-2" variant={sale.voidedAt ? 'danger' : 'warning'}>{sale.voidedAt ? 'Voided' : 'Edited'}</Badge>}</TableCell>
                     <TableCell translate="no">
                       {sale.items.length > 1 ? <button type="button" className="inline-flex items-center gap-2 text-left hover:text-primary-ink" aria-label={`${expandedSaleId === sale.id ? 'Hide' : 'Show'} items for sale ${sale.id}`} aria-expanded={expandedSaleId === sale.id} onClick={() => toggleSaleDetails(sale.id)}>{sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join(', ')}<ChevronDown className={`size-4 shrink-0 transition-transform duration-250 ease-in-out ${expandedSaleId === sale.id ? 'rotate-180' : ''}`} /></button> : sale.items.map(item => `${item.quantity} × ${item.name}${item.addons?.length ? ` (${item.addons.map(addon => addon.name).join(', ')})` : ''}`).join(', ')}
                     </TableCell>
-                    <TableCell><span className={sale.voidedAt ? 'text-muted-foreground line-through' : undefined}>{money(sale.total)}</span></TableCell>
-                    <TableCell className="text-right last:pr-inset"><div className="inline-flex items-center gap-2"><Badge variant="secondary"><span translate={sale.payment.startsWith('manual:') ? 'no' : undefined}>{paymentLabel(sale.payment)}</span></Badge>{ownerAccess && !sale.voidedAt && <Button type="button" size="icon-sm" variant="ghost" aria-label={`Edit sale #${sale.id}`} onClick={() => setSaleEdit({ sale, payment: sale.payment, voidSale: false })}><SquarePen /></Button>}</div></TableCell>
+                    <TableCell className="tabular-nums"><span className={sale.voidedAt ? 'text-muted-foreground line-through' : undefined}>{money(sale.total)}</span></TableCell>
+                    <TableCell className="text-right last:pr-inset"><div className="inline-flex items-center gap-2"><Badge variant="neutral"><span translate={sale.payment.startsWith('manual:') ? 'no' : undefined}>{paymentLabel(sale.payment)}</span></Badge>{ownerAccess && !sale.voidedAt && <Button type="button" size="icon" variant="ghost" className="size-11" aria-label={`Edit sale #${sale.id}`} onClick={() => setSaleEdit({ sale, payment: sale.payment, voidSale: false })}><SquarePen /></Button>}</div></TableCell>
                   </TableRow>
                   {sale.items.length > 1 && renderedSaleId === sale.id && <>
                     {sale.items.map((item, index) => {
@@ -1272,17 +1293,17 @@ export function App() {
                     })}
                     {!!sale.discount && <TableRow aria-hidden={expandedSaleId !== sale.id} className="bg-muted/30 hover:bg-muted/30"><TableCell className="h-0 p-0" /><TableCell className="h-0 p-0"><AnimatedSize open={expandedSaleId === sale.id}><div className="px-4 pt-1 pb-3">Discount</div></AnimatedSize></TableCell><TableCell className="h-0 p-0"><AnimatedSize open={expandedSaleId === sale.id}><div className="px-4 pt-1 pb-3">−{money(sale.discount)}</div></AnimatedSize></TableCell><TableCell className="h-0 p-0" /></TableRow>}
                   </>}
-                </Fragment>)}</TableBody></Table></CardContent></Card> : <Card className="min-h-56 items-center justify-center border-0 bg-background shadow-sm"><CardContent className="text-center"><span className="mx-auto mb-4 grid size-12 place-items-center rounded-lg bg-primary/10 text-primary-ink"><ChartNoAxesColumn className="size-5" /></span><h2 className="font-semibold">{sales.length ? 'No matching sales' : 'No sales yet'}</h2></CardContent></Card>}
+                </Fragment>)}</TableBody></Table></CardContent></Card></CardGroup> : <Card className="min-h-56 items-center justify-center"><CardContent className="text-center"><span className="mx-auto mb-4 grid size-12 place-items-center rounded-lg bg-primary-soft text-primary-ink"><ChartNoAxesColumn className="size-5" /></span><h2 className="font-semibold">{sales.length ? 'No matching sales' : 'No sales yet'}</h2></CardContent></Card>}
                 </>}
                 </>}
               </>}
-              {tab === 'settings' && <div className="settings-page grid gap-inset">
+              {tab === 'settings' && <div className="settings-page mx-auto grid max-w-[540pt] gap-6">
                 {billingPanel === 'settings' && <div className="flex min-h-[calc(var(--radius-card)*2)] items-center">
-                  <h1 className="text-[1.75rem] font-bold leading-tight tracking-tight">Settings</h1>
+                  <PageHeading title="Settings" subtitle="Store account, payment methods, and language" />
                 </div>}
               {!registerMode && billing?.enabled && billingPanel === 'plans' && <PlanPicker request={api} onBack={() => setBillingPanel('settings')} />}
               {!registerMode && billing?.enabled && (billingPanel === 'success' || billingPanel === 'confirming' || billingPanel === 'cancelled') && <BillingResult kind={billingPanel} onPos={() => { setBillingPanel('settings'); selectTab('pos') }} onBilling={() => setBillingPanel('settings')} onPlans={() => setBillingPanel('plans')} />}
-              {billingPanel === 'settings' && registerMode && <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+              {billingPanel === 'settings' && registerMode && <Card className="gap-inset p-inset">
                 <CardContent className="flex flex-wrap items-center justify-between gap-3 px-0">
                   <h2 className="font-semibold">Device access</h2>
                   <div className="flex flex-wrap gap-2">
@@ -1293,16 +1314,16 @@ export function App() {
               </Card>}
               {billingPanel === 'settings' && !registerMode && <>
                 <ShopManagement request={api} branchId={branchId} initialCode={pairingCode} />
-                <div className="grid gap-inset">
-                  {billing?.enabled && <BillingCard billing={billing} request={api} onPlans={() => setBillingPanel('plans')} />}
-                  {settingsLoaded && settingsEmail && emailVerified === false && <Card className="gap-3 border-0 bg-background p-inset shadow-sm">
+                <div className="grid gap-6">
+                  <p className="mb-2 px-1 text-xs font-medium text-muted-foreground">Account</p>
+                  {settingsLoaded && settingsEmail && emailVerified === false && <Card className="gap-3 p-inset">
                     <CardHeader className="px-0"><CardTitle className="text-primary-ink">Email verification</CardTitle></CardHeader>
                     <CardContent className="space-y-3 px-0">
                       <p className="text-sm text-foreground">Your email is not verified yet. You can keep using OPOS. Verify it so we know this inbox is yours.</p>
                       <Button type="button" className="min-h-[44pt] px-[12pt]" disabled={busy} onClick={resendVerification}>Resend verification email</Button>
                     </CardContent>
                   </Card>}
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                  <Card className="gap-inset p-inset">
                     <CardHeader className="px-0"><CardTitle>Email</CardTitle></CardHeader>
                     <CardContent className="px-0">
                       <form onSubmit={saveEmail} className="max-w-[420pt] space-y-3">
@@ -1319,7 +1340,7 @@ export function App() {
                       </form>
                     </CardContent>
                   </Card>
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                  <Card className="gap-inset p-inset">
                     <CardHeader className="px-0"><CardTitle>Password</CardTitle></CardHeader>
                     <CardContent className="px-0">
                       <form onSubmit={changePassword} className="max-w-[420pt] space-y-3">
@@ -1330,14 +1351,22 @@ export function App() {
                       </form>
                     </CardContent>
                   </Card>
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                  <Card className="gap-inset p-inset">
+                    <CardContent className="flex flex-wrap items-center justify-between gap-3 px-0">
+                      <h2 className="font-semibold">Sign out</h2>
+                      <Button type="button" variant="outline" className="border-[var(--status-danger-bg)] text-[var(--status-danger-fg)] hover:bg-[var(--status-danger-bg)]" onClick={logout}><LogOut /> Sign out</Button>
+                    </CardContent>
+                  </Card>
+                  <p className="mb-2 px-1 text-xs font-medium text-muted-foreground">Payments</p>
+                  {billing?.enabled && <BillingCard billing={billing} request={api} onPlans={() => setBillingPanel('plans')} />}
+                  <Card className="gap-inset p-inset">
                     <CardHeader className="px-0"><CardTitle>PromptPay</CardTitle></CardHeader>
                     <CardContent className="space-y-3 px-0">
                       <Label htmlFor="promptpay-enabled" className="inline-flex min-h-11 items-center gap-2"><input id="promptpay-enabled" type="checkbox" className="size-4 accent-primary" checked={promptpayEnabled} disabled={busy || !settingsLoaded} onChange={event => togglePromptpay(event.target.checked)} />Use PromptPay</Label>
                       {promptpayEnabled && <form onSubmit={savePromptpay} className="max-w-[420pt] space-y-2"><Label htmlFor="promptpay-id">Phone or national ID</Label><div className="flex items-center gap-2"><Input id="promptpay-id" inputMode="numeric" value={settingsLoaded ? promptpayId : ''} readOnly={!editingPromptpay} className={`min-w-0 flex-1 ${!editingPromptpay ? 'text-muted-foreground' : ''}`} onChange={event => setPromptpayId(event.target.value)} pattern="(0[0-9]{9}|[0-9]{13})?" placeholder={!settingsLoaded ? 'Loading…' : editingPromptpay ? '10-digit phone or 13-digit ID' : 'Not set'} /><div className="flex shrink-0 items-center"><div aria-hidden={!editingPromptpay} className={`overflow-hidden transition-[width,opacity] duration-300 ease-in-out motion-reduce:transition-none ${editingPromptpay ? 'w-20 opacity-100' : 'w-0 opacity-0'}`}><div className="pr-2"><Button type="button" variant="outline" className="w-full px-2 text-destructive hover:bg-destructive hover:text-white" disabled={busy || !editingPromptpay} tabIndex={editingPromptpay ? 0 : -1} onClick={() => { setPromptpayId(promptpayBeforeEdit.current); setEditingPromptpay(false) }}>Cancel</Button></div></div><Button type="submit" className="w-16 px-2" disabled={busy || !settingsLoaded}>{editingPromptpay ? 'Save' : 'Edit'}</Button></div></div></form>}
                     </CardContent>
                   </Card>
-                  {!promptpayEnabled && settingsLoaded && <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                  {!promptpayEnabled && settingsLoaded && <Card className="gap-inset p-inset">
                     <CardHeader className="px-0"><CardTitle>Other payment methods</CardTitle></CardHeader>
                     <CardContent className="px-0">
                       <form onSubmit={saveManualPayments} className="max-w-[420pt] space-y-3">
@@ -1347,17 +1376,18 @@ export function App() {
                       </form>
                     </CardContent>
                   </Card>}
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                  <p className="mb-2 px-1 text-xs font-medium text-muted-foreground">Preferences</p>
+                  <Card className="gap-inset p-inset">
                     <CardHeader className="px-0"><CardTitle>Restaurant</CardTitle></CardHeader>
                     <CardContent className="px-0">
                       <Label htmlFor="dine-in-enabled" className="inline-flex min-h-11 items-center gap-2"><input id="dine-in-enabled" type="checkbox" className="size-4 accent-primary" checked={restaurantEnabled} disabled={busy} onChange={event => toggleRestaurant(event.target.checked)} />Restaurant with dine-in tables</Label>
                     </CardContent>
                   </Card>
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
+                  <Card className="gap-inset p-inset">
                     <CardHeader className="px-0"><CardTitle>Language</CardTitle></CardHeader>
                     <CardContent className="px-0">
                       <DropdownMenu.Root>
-                        <DropdownMenu.Trigger asChild><Button type="button" variant="outline" aria-label={language === 'th' ? 'ภาษา: ไทย' : 'Language: English'} className="w-36 justify-between text-foreground">{language === 'th' ? 'ไทย' : 'English'}<ChevronDown /></Button></DropdownMenu.Trigger>
+                        <DropdownMenu.Trigger asChild><Button type="button" variant="outline" aria-label={language === 'th' ? 'ภาษา: ไทย' : 'Language: English'} className="h-10 w-36 justify-between rounded-[9pt] text-foreground">{language === 'th' ? 'ไทย' : 'English'}<ChevronDown /></Button></DropdownMenu.Trigger>
                         <DropdownMenu.Portal><DropdownMenu.Content align="start" sideOffset={5} className="z-70 min-w-36 rounded-md bg-background p-1 shadow-lg">
                           <DropdownMenu.Item onSelect={() => setLanguage('en')} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent">English</DropdownMenu.Item>
                           <DropdownMenu.Item onSelect={() => setLanguage('th')} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent">ไทย</DropdownMenu.Item>
@@ -1365,21 +1395,17 @@ export function App() {
                       </DropdownMenu.Root>
                     </CardContent>
                   </Card>
-                  <Card className="gap-inset border-0 bg-background p-inset shadow-sm">
-                    <CardContent className="flex flex-wrap items-center justify-between gap-3 px-0">
-                      <h2 className="font-semibold">Sign out</h2>
-                      <Button type="button" variant="outline" className="text-destructive hover:bg-destructive hover:text-white" onClick={logout}><LogOut /> Sign out</Button>
-                    </CardContent>
-                  </Card>
                 </div>
               </>}
               </div>}
               </>}
             </section>
-            {tab === 'pos' && !billingLocked && <Card id="checkout-basket" aria-label="Basket" className={`fixed inset-x-inset bottom-[calc(152px+env(safe-area-inset-bottom))] z-40 max-h-[calc(100dvh-232px-env(safe-area-inset-bottom))] origin-bottom gap-0 overflow-y-auto border-0 bg-background py-0 shadow-xl transition-[transform,scale,opacity,visibility] duration-250 ease-in-out motion-reduce:transition-none md:pointer-events-auto md:visible md:static md:z-auto md:h-fit md:max-h-none md:scale-y-100 md:overflow-hidden md:opacity-100 md:shadow-sm md:transition-none lg:sticky lg:top-inset ${mobileCartOpen ? 'visible scale-y-100 opacity-100' : 'pointer-events-none invisible scale-y-0 opacity-0'}`}>
-              <CardHeader className="mx-inset flex flex-row items-center justify-between border-b-[0.75pt] border-border px-0 py-inset"><CardTitle className="relative inline-flex items-center"><ShoppingCart className="size-5 text-primary-ink" />{cart.length > 0 && <span className="absolute -right-2 -top-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-0.5 text-[8pt] font-bold leading-none text-white">{cart.reduce((sum, item) => sum + item.quantity, 0)}</span>}</CardTitle><Button variant="ghost" size="sm" onClick={() => { setCart([]); setSelectedPromotionId(null) }} disabled={!cart.length}>Clear</Button></CardHeader>
-              <AnimatedSize><CardContent className={cart.length ? "max-h-[38vh] min-h-40 space-y-1 overflow-y-auto" : "flex min-h-40 flex-col items-center justify-center"}>{cart.length ? cart.map(item => { const product = products.find(p => p.id === item.id); if (!product) return null; const img = product.image || productImages[product.name.trim().toLowerCase()]; return <div key={cartKey(item)} className="flex items-center justify-between gap-3 border-b-[0.75pt] border-border py-3"><div className="flex min-w-0 items-center gap-3">{img ? <img src={img} alt={product.name} className="size-10 shrink-0 rounded-lg border-[0.75pt] border-border object-cover" /> : <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary-ink"><Package className="size-5" /></span>}<div className="min-w-0"><p className="truncate text-sm font-semibold" translate="no">{product.name}</p><p className="text-xs text-muted-foreground">{item.addons.map(index => product.addons[index]?.name).filter(Boolean).join(', ') || 'No add-ons'}</p><p className="text-xs text-muted-foreground">{money(product.price + item.addons.reduce((total, index) => total + (product.addons[index]?.price || 0), 0))}</p></div></div><div className="flex items-center gap-1"><Button variant="outline" size="icon-xs" className="rounded-full" aria-label={`Remove one ${product.name}`} onClick={() => changeQuantity(cartKey(item), -1)}><Minus /></Button><span className="w-6 text-center text-sm font-medium">{item.quantity}</span><Button variant="outline" size="icon-xs" className="rounded-full" aria-label={`Add one ${product.name}`} onClick={() => changeQuantity(cartKey(item), 1)}><Plus /></Button></div></div> }) : <div className="flex flex-col items-center justify-center text-center"><span className="mb-3 grid size-12 place-items-center rounded-lg bg-[#f1f4f8] text-[#7b8a9b]"><ShoppingCart className="size-5" /></span><p className="text-sm font-medium">No items added yet</p><p className="mt-1 text-xs text-muted-foreground">Select a product to start this sale.</p></div>}</CardContent></AnimatedSize>
-              <AnimatedSize><CardFooter className="flex-col gap-3 py-inset"><div className="flex w-full items-center gap-3 border-t-[0.75pt] border-border pt-3"><Label className="shrink-0">Promotion</Label><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button variant="outline" disabled={!cart.length || !visiblePromotions.length} className="h-10 min-w-0 flex-1 justify-between text-foreground"><span className="truncate">{selectedPromotion ? `${selectedPromotion.name} · −${money(discountAmount)}` : 'No promotion'}</span><ChevronDown className="shrink-0" /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={5} className="z-70 w-[min(250pt,calc(100vw-48pt))] rounded-md bg-background p-1 shadow-lg"><DropdownMenu.Item onSelect={() => setSelectedPromotionId(null)} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent">No promotion</DropdownMenu.Item>{visiblePromotions.map(promotion => { const available = availablePromotions.includes(promotion); const addon = effectsOf(promotion).find(effect => effect.type === 'free_addon'); return <DropdownMenu.Item key={promotion.id} disabled={!available} onSelect={() => setSelectedPromotionId(promotion.id)} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent data-[disabled]:cursor-not-allowed data-[disabled]:text-muted-foreground"><span className="block">{promotion.name} · {effectsOf(promotion).map(effectLabel).join(' + ')}</span>{promotion.usageLimit != null && <span className="block text-xs">{Math.max(0, promotion.usageLimit - (promotion.usedCount || 0))} <span>remaining</span></span>}{!available && <span className="block text-xs">{promotion.usageLimit != null && (promotion.usedCount || 0) >= promotion.usageLimit ? 'No uses remaining' : effectsOf(promotion).some(effect => effect.type === 'buy_two_get_one') ? 'Add at least 3 eligible items to use' : addon ? `Add ${addon.addonName} to an eligible product to use` : 'Add an eligible product to use'}</span>}</DropdownMenu.Item> })}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div><div className="flex w-full items-center justify-between text-sm text-muted-foreground"><span>Subtotal</span><span>{money(subtotal)}</span></div>{selectedPromotion && <div className="flex w-full items-center justify-between text-sm text-primary-ink"><span>{selectedPromotion.name}</span><span>−{money(discountAmount)}</span></div>}<div className="flex w-full items-center justify-between"><span className="text-sm font-medium text-muted-foreground">Total</span><strong className="text-2xl tracking-tight">{money(cartTotal)}</strong></div><div className="flex w-full gap-3">{activeTableId !== null && <Button className="min-w-0 flex-1" variant="outline" size="lg" disabled={busy || !tableOrderChanged} onClick={saveCurrentTable}>Update order</Button>}<Button className="hidden min-w-0 flex-1 md:inline-flex disabled:bg-[#e7ebf2] disabled:text-[#8c99ab] disabled:opacity-100" size="lg" disabled={!cart.length || busy} onClick={prepareCheckout}>Checkout</Button></div></CardFooter></AnimatedSize>
+            {tab === 'pos' && !billingLocked && mobileCartOpen && <button type="button" aria-label="Close basket" className="fixed inset-0 z-30 bg-black/25 md:hidden" onClick={() => setMobileCartOpen(false)} />}
+            {tab === 'pos' && !billingLocked && <Card id="checkout-basket" aria-label="Basket" className={`fixed inset-x-inset bottom-[calc(152px+env(safe-area-inset-bottom))] z-40 max-h-[calc(100dvh-232px-env(safe-area-inset-bottom))] origin-bottom gap-0 overflow-y-auto rounded-[16pt] border-[0.75pt] border-border bg-white py-0 shadow-[var(--shadow-card)] transition-[transform,scale,opacity,visibility] duration-250 ease-in-out motion-reduce:transition-none md:pointer-events-auto md:visible md:static md:z-auto md:h-fit md:max-h-none md:scale-y-100 md:overflow-hidden md:opacity-100 md:shadow-[var(--shadow-card)] md:transition-none lg:sticky lg:top-inset ${mobileCartOpen ? 'visible scale-y-100 opacity-100' : 'pointer-events-none invisible scale-y-0 opacity-0'}`}>
+              <div aria-hidden="true" className="mx-auto mt-2 mb-1 h-1 w-9 rounded-full bg-[#d0d5dd] md:hidden" />
+              <CardHeader className="mx-inset flex flex-row items-center justify-between border-b-[0.75pt] border-border px-0 py-inset"><CardTitle className="flex items-center gap-2 text-sm font-semibold text-foreground"><ShoppingCart className="size-4 text-primary-ink" /><span>Basket</span>{cart.length > 0 && <span className="rounded-full bg-primary-soft px-2 py-0.5 text-xs font-semibold tabular-nums text-primary-ink">{cart.reduce((sum, item) => sum + item.quantity, 0)}</span>}</CardTitle><Button variant="ghost" size="sm" className="h-9 text-muted-foreground hover:text-destructive" onClick={() => { clearedBasket.current = { cart, selectedPromotionId }; setCart([]); setSelectedPromotionId(null); setNotice({ text: 'Basket cleared', error: false, action: 'undo-clear' }) }} disabled={!cart.length}>Clear basket</Button></CardHeader>
+              <AnimatedSize><CardContent className={cart.length ? "max-h-[38vh] min-h-40 space-y-1 overflow-y-auto" : "flex min-h-40 flex-col items-center justify-center"}>{cart.length ? cart.map(item => { const product = products.find(p => p.id === item.id); if (!product) return null; const img = product.image || productImages[product.name.trim().toLowerCase()]; const unit = product.price + item.addons.reduce((total, index) => total + (product.addons[index]?.price || 0), 0); const addons = item.addons.map(index => product.addons[index]?.name).filter(Boolean); return <div key={cartKey(item)} className="flex items-center justify-between gap-3 border-b-[0.75pt] border-border py-3"><div className="flex min-w-0 items-center gap-3">{img ? <img src={img} alt={product.name} className="size-10 shrink-0 rounded-lg border-[0.75pt] border-border object-cover" /> : <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary-soft text-primary-ink"><Package className="size-5" /></span>}<div className="min-w-0"><p className="truncate text-sm font-semibold" translate="no">{product.name}</p>{addons.length > 0 && <p className="text-xs text-muted-foreground">{addons.join(', ')}</p>}<p className="text-xs tabular-nums text-muted-foreground">{item.quantity > 1 ? `${money(unit)} × ${item.quantity} = ${money(unit * item.quantity)}` : money(unit)}</p></div></div><div className="flex items-center gap-1"><button type="button" className="size-11 -m-1.5 inline-flex items-center justify-center rounded-full focus-visible:ring-[2.25pt] focus-visible:ring-ring/50" aria-label={item.quantity === 1 ? `Remove ${product.name}` : `Remove one ${product.name}`} onClick={() => changeQuantity(cartKey(item), -1)}><span className="grid size-8 place-items-center rounded-full border-[0.75pt] border-border bg-white text-foreground shadow-[var(--shadow-control)] hover:bg-surface-subtle active:scale-95">{item.quantity === 1 ? <Trash2 className="size-3.5 text-destructive" /> : <Minus className="size-3.5" />}</span></button><span className="w-6 text-center text-sm font-semibold tabular-nums">{item.quantity}</span><button type="button" className="size-11 -m-1.5 inline-flex items-center justify-center rounded-full focus-visible:ring-[2.25pt] focus-visible:ring-ring/50" aria-label={`Add one ${product.name}`} onClick={() => changeQuantity(cartKey(item), 1)}><span className="grid size-8 place-items-center rounded-full border-[0.75pt] border-border bg-white text-foreground shadow-[var(--shadow-control)] hover:bg-surface-subtle active:scale-95"><Plus className="size-3.5" /></span></button></div></div> }) : <div className="flex flex-col items-center justify-center text-center"><span className="mb-3 grid size-12 place-items-center rounded-lg bg-surface-tinted text-muted-foreground"><ShoppingCart className="size-5" /></span><p className="text-sm font-medium">No items added yet</p><p className="mt-1 text-xs text-muted-foreground">Select a product to start this sale.</p></div>}</CardContent></AnimatedSize>
+              <AnimatedSize><CardFooter className="flex-col gap-3 py-inset"><div className="flex w-full items-center gap-3 border-t-[0.75pt] border-border/80 pt-3"><Label className="shrink-0">Promotion</Label><DropdownMenu.Root><DropdownMenu.Trigger asChild><Button variant="outline" disabled={!cart.length || !visiblePromotions.length} className="h-10 min-w-0 flex-1 justify-between rounded-[9pt] text-foreground"><span className="truncate">{selectedPromotion ? `${selectedPromotion.name} · −${money(discountAmount)}` : 'No promotion'}</span><ChevronDown className="shrink-0" /></Button></DropdownMenu.Trigger><DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={5} className="z-70 w-[min(250pt,calc(100vw-48pt))] rounded-md bg-background p-1 shadow-lg"><DropdownMenu.Item onSelect={() => setSelectedPromotionId(null)} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent">No promotion</DropdownMenu.Item>{visiblePromotions.map(promotion => { const available = availablePromotions.includes(promotion); const addon = effectsOf(promotion).find(effect => effect.type === 'free_addon'); return <DropdownMenu.Item key={promotion.id} disabled={!available} onSelect={() => setSelectedPromotionId(promotion.id)} className="cursor-pointer rounded-md px-3 py-2 text-sm outline-none focus:bg-accent data-[disabled]:cursor-not-allowed data-[disabled]:text-muted-foreground"><span className="block">{promotion.name} · {effectsOf(promotion).map(effectLabel).join(' + ')}</span>{promotion.usageLimit != null && <span className="block text-xs">{Math.max(0, promotion.usageLimit - (promotion.usedCount || 0))} <span>remaining</span></span>}{!available && <span className="block text-xs">{promotion.usageLimit != null && (promotion.usedCount || 0) >= promotion.usageLimit ? 'No uses remaining' : effectsOf(promotion).some(effect => effect.type === 'buy_two_get_one') ? 'Add at least 3 eligible items to use' : addon ? `Add ${addon.addonName} to an eligible product to use` : 'Add an eligible product to use'}</span>}</DropdownMenu.Item> })}</DropdownMenu.Content></DropdownMenu.Portal></DropdownMenu.Root></div><div className="flex w-full items-center justify-between text-sm text-muted-foreground"><span>Subtotal</span><span className="tabular-nums">{money(subtotal)}</span></div>{selectedPromotion && <div className="flex w-full items-center justify-between text-sm text-primary-ink"><span>{selectedPromotion.name}</span><span className="tabular-nums">−{money(discountAmount)}</span></div>}<div className="hidden w-full items-center justify-between md:flex"><span className="text-sm font-medium text-muted-foreground">Total</span><strong className="text-[18pt] font-bold tracking-tight tabular-nums">{money(cartTotal)}</strong></div><div className="flex w-full gap-3">{activeTableId !== null && <Button className="min-w-0 flex-1" variant="outline" size="lg" disabled={busy || !tableOrderChanged} onClick={saveCurrentTable}>Update order</Button>}<Button className="hidden h-11 min-w-0 flex-1 rounded-[10pt] font-semibold shadow-xs hover:bg-primary-ink active:scale-[0.98] md:inline-flex disabled:bg-[#e7ebf2] disabled:text-[#8c99ab] disabled:opacity-100" size="lg" disabled={!cart.length || busy} onClick={prepareCheckout}>Checkout</Button></div></CardFooter></AnimatedSize>
             </Card>}
           </div>
         </div>
@@ -1410,17 +1436,17 @@ export function App() {
         }} className="flex min-w-0 flex-1 items-center gap-3 rounded-lg py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-primary">
           <span className="relative grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary-ink">
             <ShoppingCart className="size-5" />
-            {cart.length > 0 && <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-center text-[8pt] font-semibold text-primary-foreground">{cart.reduce((sum, item) => sum + item.quantity, 0)}</span>}
+            {cart.length > 0 && <span className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-center text-xs font-semibold tabular-nums text-primary-foreground">{cart.reduce((sum, item) => sum + item.quantity, 0)}</span>}
           </span>
-          <span className="min-w-0"><span className="block text-xs text-muted-foreground">Total</span><strong className="block truncate text-base">{money(cartTotal)}</strong></span>
+          <span className="min-w-0"><span className="block text-xs text-muted-foreground">Total</span><strong className="block truncate text-base tabular-nums">{money(cartTotal)}</strong></span>
           <ChevronDown className={`ml-auto size-4 shrink-0 text-muted-foreground transition-transform ${mobileCartOpen ? '' : 'rotate-180'}`} />
         </button>
         <Button disabled={!cart.length || busy} onClick={prepareCheckout}>Checkout</Button>
       </div>}
-      <nav aria-label="Mobile navigation" className="fixed inset-x-0 bottom-0 z-40 flex border-t border-border bg-background px-2 pb-[env(safe-area-inset-bottom)] md:hidden">
+      <nav aria-label="Mobile navigation" className="fixed inset-x-0 bottom-0 z-40 flex border-t-[0.75pt] border-border bg-white/95 px-2 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm md:hidden">
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute top-8 aspect-square -translate-x-1/2 -translate-y-1/2 rounded-[14px] bg-primary/10 transition-[left] duration-250 ease-in-out motion-reduce:transition-none"
+          className="pointer-events-none absolute top-8 aspect-square -translate-x-1/2 -translate-y-1/2 rounded-[14px] bg-primary-soft transition-[left] duration-250 ease-in-out motion-reduce:transition-none"
           style={{
             left: `calc(8px + (100% - 16px) * ${(mobileActiveIndex + 0.5) / (mobileNavigationItems.length + 1)})`,
             width: `min(48px, calc((100% - 16px) / ${mobileNavigationItems.length + 1} - 16px))`,
@@ -1538,15 +1564,16 @@ export function App() {
 
       <Dialog open={checkout} onOpenChange={setCheckout}>
         <DialogContent className="max-h-[calc(100dvh-32px)] gap-inset overflow-y-auto shadow-xl sm:max-w-[330pt]">
-          <DialogHeader className="pr-8"><DialogTitle className="text-xl">Checkout</DialogTitle><DialogDescription>Total: {money(cartTotal)}</DialogDescription></DialogHeader>
-          <RadioGroup value={payment} onValueChange={value => setPayment(value as Payment)} className="grid grid-cols-2 gap-2">
-            {(promptpayEnabled ? ['cash', 'promptpay'] : ['cash', ...manualPayments.map(name => `manual:${name}`)]).map(method => <Label key={method} htmlFor={`payment-${method}`} className="flex items-center gap-2 rounded-xl p-3 shadow-sm transition-colors has-[[data-state=checked]]:bg-primary/5"><RadioGroupItem value={method} id={`payment-${method}`} disabled={method === 'promptpay' && (cartTotal === 0 || !promptpayConfigured)} /><span translate={method.startsWith('manual:') ? 'no' : undefined}>{paymentLabel(method)}</span></Label>)}
+          <DialogHeader className="pr-8"><DialogTitle className="text-xl">Checkout</DialogTitle><DialogDescription className="sr-only">Total: {money(cartTotal)}</DialogDescription></DialogHeader>
+          <div className="rounded-[12pt] border-[0.75pt] border-border bg-surface-tinted px-4 py-3 text-center"><p className="text-xs font-medium text-muted-foreground">Total</p><p className="mt-0.5 text-[22.5pt] font-bold tracking-tight tabular-nums text-foreground">{money(cartTotal)}</p></div>
+          <RadioGroup value={payment} onValueChange={value => setPayment(value as Payment)} className={`grid gap-2 ${(promptpayEnabled ? 2 : 1 + manualPayments.length) === 3 ? 'grid-cols-3' : 'grid-cols-2'}`}>
+            {(promptpayEnabled ? ['cash', 'promptpay'] : ['cash', ...manualPayments.map(name => `manual:${name}`)]).map(method => <Label key={method} htmlFor={`payment-${method}`} className="flex min-h-11 items-center justify-center gap-2 rounded-[10pt] border-[0.75pt] border-border bg-white px-3 py-2.5 text-sm font-medium shadow-[var(--shadow-control)] transition-colors hover:bg-surface-subtle has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-primary-soft/60 has-[[data-state=checked]]:text-primary-ink"><RadioGroupItem value={method} id={`payment-${method}`} disabled={method === 'promptpay' && (cartTotal === 0 || !promptpayConfigured)} /><span translate={method.startsWith('manual:') ? 'no' : undefined}>{paymentLabel(method)}</span></Label>)}
           </RadioGroup>
           <AnimatedSize>{payment === 'cash' ? <div className="space-y-3">
-            <div className="flex items-center justify-between"><Label htmlFor="received">Amount received</Label><Button variant="ghost" size="sm" className="h-7 text-muted-foreground" disabled={!received || busy} onClick={() => setReceived('')}>Clear</Button></div>
-            <Input className="h-20 rounded-xl border-0 bg-muted/50 px-4 text-right text-4xl font-semibold tracking-tight shadow-none focus-visible:ring-inset md:text-4xl" id="received" type="text" inputMode="none" readOnly value={received} placeholder="0.00" disabled={busy} onKeyDown={event => { if (!event.ctrlKey && !event.metaKey && (/^[0-9.]$/.test(event.key) || event.key === 'Backspace' || event.key === 'Delete')) { event.preventDefault(); setReceived(value => cashKeyValue(value, event.key)) } }} />
-            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Cash amount number pad">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'Backspace'].map(key => <Button key={key} type="button" variant="outline" className="h-14 rounded-xl bg-muted/60 text-2xl font-medium text-foreground shadow-none transition-colors hover:bg-accent hover:text-primary-ink active:bg-primary/15" disabled={busy} aria-label={key === 'Backspace' ? 'Delete last digit' : key === '.' ? 'Decimal point' : key} onClick={() => setReceived(value => cashKeyValue(value, key))}>{key === 'Backspace' ? <Delete className="size-5" /> : key}</Button>)}</div>
-            <div className="flex items-center justify-between px-1 py-2 text-sm"><span className="text-muted-foreground">Change</span><strong className={toCents(received) >= cartTotal ? 'text-primary-ink' : 'text-muted-foreground'}>{toCents(received) >= cartTotal ? money(toCents(received) - cartTotal) : 'Insufficient'}</strong></div>
+            <div className="flex items-center justify-between"><Label htmlFor="received">Amount received</Label><Button variant="ghost" size="sm" className="h-11 text-muted-foreground" disabled={!received || busy} onClick={() => setReceived('')}>Clear</Button></div>
+            <Input className="h-18 rounded-[12pt] border-[0.75pt] border-border bg-surface-tinted px-4 text-right text-[27pt] font-bold tracking-tight tabular-nums shadow-none md:text-[27pt]" id="received" type="text" inputMode="none" readOnly value={received} placeholder="0.00" disabled={busy} onKeyDown={event => { if (!event.ctrlKey && !event.metaKey && (/^[0-9.]$/.test(event.key) || event.key === 'Backspace' || event.key === 'Delete')) { event.preventDefault(); setReceived(value => cashKeyValue(value, event.key)) } }} />
+            <div className="grid grid-cols-3 gap-2" role="group" aria-label="Cash amount number pad">{['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'Backspace'].map(key => <Button key={key} type="button" variant="outline" className="h-13 rounded-[10pt] text-xl font-medium tabular-nums text-foreground hover:bg-surface-subtle hover:text-primary-ink active:scale-[0.98]" disabled={busy} aria-label={key === 'Backspace' ? 'Delete last digit' : key === '.' ? 'Decimal point' : key} onClick={() => setReceived(value => cashKeyValue(value, key))}>{key === 'Backspace' ? <Delete className="size-5" /> : key}</Button>)}</div>
+            <div className="flex items-center justify-between px-1 py-2 text-sm"><span className="text-muted-foreground">Change</span><strong className={`tabular-nums ${toCents(received) >= cartTotal ? 'font-semibold text-[var(--status-success-fg)]' : 'text-muted-foreground'}`}>{toCents(received) >= cartTotal ? money(toCents(received) - cartTotal) : 'Insufficient'}</strong></div>
           </div> : payment === 'promptpay' ? <div className="flex flex-col items-center gap-3 text-center"><div className="relative size-60">{promptpayQr && <img src={promptpayQr} alt={`PromptPay QR code for ${money(cartTotal)}`} width={240} height={240} className={`size-60 ${qrImageLoaded ? '' : 'opacity-0'}`} onLoad={() => setQrImageLoaded(true)} onError={() => setQrError('Could not display QR code')} />}{qrError ? <p className="absolute inset-0 grid place-items-center text-sm text-destructive">{qrError}</p> : !qrImageLoaded && <><Skeleton className="absolute inset-0 size-60" /><span className="sr-only" role="status">Generating QR code</span></>}</div><p className="text-sm text-muted-foreground">Confirm payment in your bank app before recording the sale.</p></div> : <p className="rounded-xl bg-muted/50 p-3 text-sm text-muted-foreground">Confirm payment before recording the sale.</p>}</AnimatedSize>
           <DialogFooter className="pt-1"><Button className="w-full rounded-xl" size="lg" disabled={busy || !cart.length || (selectedPromotionId !== null && !selectedPromotion) || (payment === 'promptpay' && (!promptpayQr || !qrImageLoaded || !!qrError))} onClick={completeSale}>Record sale</Button></DialogFooter>
         </DialogContent>
@@ -1555,8 +1582,11 @@ export function App() {
   )
 }
 
-function PageHeading({ title }: { title: string }) {
-  return <h1 className="text-[21pt] font-bold leading-tight tracking-tight">{title}</h1>
+function PageHeading({ title, subtitle }: { title: string; subtitle?: string }) {
+  return <div className="min-w-0">
+    <h1 className="text-[18pt] font-semibold leading-tight tracking-tight text-foreground sm:text-[21pt]">{title}</h1>
+    {subtitle && <p className="mt-0.5 text-sm text-muted-foreground">{subtitle}</p>}
+  </div>
 }
 
 function SalesChart({ data, title }: { data: { day: string; total: number; bills: number }[]; title: string }) {
@@ -1570,7 +1600,9 @@ function SalesChart({ data, title }: { data: { day: string; total: number; bills
   return <div className="min-w-0">
     <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground"><span>{title}</span><span>Sales (฿)</span></div>
     <svg viewBox="0 0 700 230" role="img" aria-label={`${title} from ${data[0]?.day} to ${data.at(-1)?.day}`} className="h-auto w-full max-w-[600pt]">
-      {[0, 0.5, 1].map(tick => <g key={tick}><line x1="48" x2="652" y1={190 - tick * 145} y2={190 - tick * 145} stroke="#e8e8ec" strokeWidth="1" /><text x="665" y={194 - tick * 145} fill="#6e6e73" fontSize="12">{compact(maximum * tick)}</text></g>)}
+      <defs><linearGradient id="sales-fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0%" stopColor="#0047AB" stopOpacity="0.1" /><stop offset="100%" stopColor="#0047AB" stopOpacity="0" /></linearGradient></defs>
+      {[0, 0.25, 0.5, 0.75, 1].map(tick => <g key={tick}><line x1="48" x2="652" y1={190 - tick * 145} y2={190 - tick * 145} stroke="#eaecf0" strokeDasharray="3 3" strokeWidth="1" /><text x="665" y={194 - tick * 145} fill="#6e6e73" fontSize="12">{compact(maximum * tick)}</text></g>)}
+      {points.length > 1 && <polygon points={`48,190 ${points.map(point => `${point.x},${point.y}`).join(' ')} 652,190`} fill="url(#sales-fill)" />}
       {points.length > 1 && <polyline points={points.map(point => `${point.x},${point.y}`).join(' ')} fill="none" stroke="var(--primary)" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" />}
       {points.map((point, index) => <g key={point.day}>
         {(points.length <= 31 || index === 0 || index === points.length - 1 || hovered === index) && <circle cx={point.x} cy={point.y} r="4" fill="var(--primary)" />}
@@ -1579,11 +1611,11 @@ function SalesChart({ data, title }: { data: { day: string; total: number; bills
       <text x="48" y="220" fill="#6e6e73" fontSize="12">{data[0]?.day}</text>
       {data.length > 1 && <text x="652" y="220" textAnchor="end" fill="#6e6e73" fontSize="12">{data.at(-1)?.day}</text>}
       {selected && <g pointerEvents="none">
-        <rect x={tooltipX} y={tooltipY} width="210" height="90" rx="8" fill="white" stroke="#d1d1d6" />
+        <rect x={tooltipX} y={tooltipY} width="210" height="90" rx="10" fill="#ffffff" stroke="#e4e7ec" />
         <text x={tooltipX + 12} y={tooltipY + 19} fill="#6e6e73" fontSize="12">{selected.day}</text>
-        <text x={tooltipX + 12} y={tooltipY + 38} fill="#1d1d1f" fontSize="12">Sales: {money(selected.total)}</text>
-        <text x={tooltipX + 12} y={tooltipY + 57} fill="#1d1d1f" fontSize="12">Bills (QTY): {selected.bills}</text>
-        <text x={tooltipX + 12} y={tooltipY + 76} fill="#1d1d1f" fontSize="12">Avg. basket size: {money(selected.bills ? Math.round(selected.total / selected.bills) : 0)}</text>
+        <text x={tooltipX + 12} y={tooltipY + 38} fill="#1c1c1e" fontSize="12" className="tabular-nums">Sales: {money(selected.total)}</text>
+        <text x={tooltipX + 12} y={tooltipY + 57} fill="#1c1c1e" fontSize="12" className="tabular-nums">Bills (QTY): {selected.bills}</text>
+        <text x={tooltipX + 12} y={tooltipY + 76} fill="#1c1c1e" fontSize="12" className="tabular-nums">Avg. basket size: {money(selected.bills ? Math.round(selected.total / selected.bills) : 0)}</text>
       </g>}
     </svg>
   </div>

@@ -37,7 +37,7 @@ export function MenuImport({ names, onImport, onError }: { names: string[]; onIm
   }
 
   return <>
-    <Button variant="outline" className="h-[calc(var(--radius-card)*2)] rounded-full border-0 px-4 shadow-sm" onClick={() => setOpen(true)}><Upload />Import CSV</Button>
+    <Button variant="outline" className="h-10 rounded-[9pt] px-4" onClick={() => setOpen(true)}><Upload />Import CSV</Button>
     <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value) }}>
       <DialogContent className="max-h-[calc(100dvh-32px)] gap-inset overflow-y-auto shadow-xl sm:max-w-[540pt]">
         <DialogHeader className="pr-8"><DialogTitle>Import menu</DialogTitle><DialogDescription>Prices are in baht. Blank prices become ฿0. Existing item names are skipped.</DialogDescription></DialogHeader>
