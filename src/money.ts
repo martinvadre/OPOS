@@ -8,3 +8,5 @@ export function money(satang: number) {
 export function moneyOrDash(satang: number | null) {
   return satang === null ? '—' : money(satang)
 }
+
+export const formatBaht = money
